@@ -126,6 +126,28 @@ complete discovery including the existing neighbour prefix, total readback,
 allocation and checked completion. Stage-event samples are separate from ordinary
 wall samples; do not sum them into a claimed production timestep.
 
+The extended native output also reports `clear_ms`, `key_histogram_ms`,
+`spatial_sort_ms`, `cell_prefix_ms`, `scatter_ms` and `neighbour_prefix_ms`.
+On the grid path, cell-ID generation and histogramming are fused, so their time
+cannot be separated without changing the algorithm. On the sorted path,
+`key_histogram_ms` measures cell-record generation only. Unused stages report zero.
+The neighbour prefix includes CSR offsets and, when selected, tiled-row offsets.
+These diagnostic intervals each complete with an event wait; ordinary discovery
+timing has no added events or counters inside its timer.
+
+`discovery_upload_calls/bytes`, `discovery_download_calls/bytes`,
+`discovery_stream_waits` and `discovery_allocations` count actual Driver API calls
+in another untimed, warmed discovery. They exclude setup, event attribution,
+implicit copy waits and mapped diagnostic writes. The normal successful result
+is no uploads, one eight-byte total download, two explicit stream waits and no
+allocations. The waits preserve the checked count/prefix and fill/row-sort
+observation boundaries. They are not waits between individual dependent kernels.
+The collector checks both accepted-state and diagnostic hashes for complete steps
+and records the requested warm-up count in its method description.
+
+The [15 November revalidation](neighbour-pipeline-validation.md) distinguishes
+these new verification changes from the optimisation already present at HEAD.
+
 The native distributions use unit radius/width and lattice spacings 0.6, 0.4 and
 4.0. They isolate indexing with fixed geometry. Complete Simulation measurements
 use the actual resolved physical configuration, refinement four, eight iterations,

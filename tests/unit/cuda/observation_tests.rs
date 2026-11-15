@@ -184,3 +184,56 @@ fn hardware_checked_prefix_matches_integer_oracle_and_rejects_bad_counts() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an explicitly selected CUDA hardware test run; scans over four million rows"]
+fn hardware_large_prefix_keeps_u64_totals_terminal_offset_and_reused_scratch() {
+    let config = crate::config::resolve_effective_configuration(None, None, None).unwrap();
+    // A non-power-of-two tail beyond the requested largest benchmark size.
+    // Synthetic maximum legal row lengths exercise wide totals without storing
+    // the quadratic neighbour list or performing quadratic pair discovery.
+    let count = (1 << 22) + 3;
+    let s = settings(&config, count, 0).unwrap();
+    let maximum = (count - 1) as u64;
+    for threads in [32, 64, 128, 256] {
+        let mut gpu = CudaSolver::new(0, threads).unwrap();
+        for (slot, bytes) in storage_sizes(s).unwrap().into_iter().enumerate() {
+            if slot != 10 {
+                gpu.context.inner.reserve(slot as u32, bytes).unwrap();
+            }
+        }
+        gpu.context.inner.begin_attempt().unwrap();
+        for pattern in 0..3 {
+            let mut counts = vec![0_u64; count + 1];
+            for (row, value) in counts[1..].iter_mut().enumerate() {
+                *value = match pattern {
+                    0 if row % 2 == 0 => maximum,
+                    1 => maximum,
+                    _ => 0,
+                };
+            }
+            gpu.context.inner.upload(13, &counts).unwrap();
+            assert_eq!(
+                gpu.context.inner.prefix(s, threads, false).unwrap(),
+                u64::MAX
+            );
+            let actual = gpu.context.inner.download::<u64>(13, count + 1).unwrap();
+            for (offset, &value) in actual.iter().enumerate() {
+                let rows = match pattern {
+                    0 => offset.div_ceil(2),
+                    1 => offset,
+                    _ => 0,
+                };
+                assert_eq!(
+                    value,
+                    rows as u64 * maximum,
+                    "block {threads}, pattern {pattern}, offset {offset}"
+                );
+            }
+            assert_eq!(
+                gpu.context.inner.download_at::<u64>(13, count, 1).unwrap(),
+                vec![actual[count]]
+            );
+        }
+    }
+}

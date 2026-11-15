@@ -19,20 +19,24 @@ def main():
     parser.add_argument("--distributions", nargs="+", choices=["normal", "dense", "sparse"], default=["normal", "dense", "sparse"])
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=1, help="accepted warm-up steps in complete-step mode")
-    parser.add_argument("--steps", type=int, help="use the complete Simulation example executable and collect this many measured steps after one warm-up")
+    parser.add_argument("--steps", type=int, help="use the complete Simulation example executable and collect this many measured steps after --warmup accepted steps")
     args = parser.parse_args()
+    if args.pairs <= 0 or args.warmup <= 0 or (args.steps is not None and args.steps <= 0):
+        parser.error("pairs, warm-up steps and measured steps must be positive")
+    if any(size <= 0 or size > 1 << 26 for size in args.sizes):
+        parser.error("particle counts must be in 1..2^26")
+    if args.sort_executable is not None and args.steps is None:
+        parser.error("--sort-executable requires --steps")
     args.output.mkdir(parents=True, exist_ok=False)
     metadata = {"host": platform.node(), "platform": platform.platform(), "pairs": args.pairs,
                 "sizes": args.sizes, "distributions": args.distributions, "warmup_steps": args.warmup,
                 "executable_sha256": hashlib.sha256(args.executable.read_bytes()).hexdigest(),
                 "ptx_sha256": hashlib.sha256(args.ptx.read_bytes()).hexdigest(),
-                "method": "one untimed discovery then one timed discovery and separate CUDA-event stages per process; five alternating pairs by default"}
+                "method": "one untimed discovery then one timed discovery and separate CUDA-event stages per process; traffic counters, when present, use another untimed discovery; alternating pairs"}
     if args.sort_executable is not None:
-        if args.steps is None:
-            parser.error("--sort-executable requires --steps")
         metadata["sort_executable_sha256"] = hashlib.sha256(args.sort_executable.read_bytes()).hexdigest()
     if args.steps is not None:
-        metadata["method"] = "one untimed accepted step then timed total-only Simulation steps; alternating policies; exact final-state hashes required"
+        metadata["method"] = f"{args.warmup} untimed accepted steps then {args.steps} timed total-only Simulation steps; alternating policies; exact final-state and diagnostic hashes required"
     result = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv"], capture_output=True, text=True, check=True)
     metadata["gpu"] = result.stdout
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -62,9 +66,10 @@ def main():
                             record["pair"] = pair
                             if args.steps is not None:
                                 key = (distribution, size)
-                                expected = hashes.setdefault(key, record["accepted_state_sha256"])
-                                if expected != record["accepted_state_sha256"]:
-                                    raise RuntimeError(f"exact state mismatch: {stem}")
+                                observed = (record["accepted_state_sha256"], record["diagnostics_sha256"])
+                                expected = hashes.setdefault(key, observed)
+                                if expected != observed:
+                                    raise RuntimeError(f"exact state or diagnostic mismatch: {stem}")
                             samples.write(json.dumps(record) + "\n")
                         samples.flush()
                 print(f"completed {distribution}: {size}", flush=True)
