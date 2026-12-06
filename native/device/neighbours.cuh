@@ -6,6 +6,8 @@
 #include "row_sort.cuh"
 #include "compact_grid.cuh"
 
+// Iteration follows identity order and inserts self at its identity position
+// when requested. Physical layout returns slots in that same logical order.
 struct Members {
     const std::uint32_t *indices, *order;
     std::uint64_t cursor, stop, self_position;

@@ -43,6 +43,8 @@ __device__ __forceinline__ void row_network(std::uint32_t (&values)[Width/32], u
     else if constexpr (Span<Width) row_network<Width,Span*2,Span>(values,lane);
 }
 
+// All 32 lanes participate in each shuffle; UINT_MAX pads absent entries and
+// is excluded when the sorted prefix is written back.
 template<unsigned int Width, unsigned int Stride>
 __device__ __forceinline__ void warp_sort_row(std::uint32_t *row, std::uint64_t count,
                                              unsigned int lane) {

@@ -49,6 +49,8 @@ struct Driver {
 };
 #undef DRIVER_FUNCTIONS
 
+// One Rust-owned handle confines these resources to its creating thread.
+// The context owns device and cuMemAllocHost allocations until destruction.
 struct Resource {
     Driver driver;
     CUcontext context = nullptr;
@@ -75,8 +77,9 @@ struct Resource {
     bool poisoned = false;
     bool pending = false;
     ~Resource() {
-        // Context destruction releases its module, stream and device storage,
-        // including mapped host storage retained after uncertain completion.
+        // cuCtxDestroy releases the module, stream and context allocations,
+        // including cuMemAllocHost storage retained after uncertain completion.
+        // No caller may reuse a resource after destruction begins.
         if (context) driver.cuCtxDestroy_fn(context);
     }
 };

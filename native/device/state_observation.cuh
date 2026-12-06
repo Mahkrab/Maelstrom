@@ -4,6 +4,8 @@
 struct StateSummary { float scalar; Vector lower, upper; float reserved; };
 static_assert(sizeof(StateSummary)==32);
 
+// The packed minimum orders particle identity before quantity within one pass.
+// Separate slots let the host select stage order before particle order.
 __device__ void record_diagnostic(SolverBuffers b, unsigned int slot, unsigned long long value) {
     const auto previous=atomicMin(b.diagnostic+slot,value);
     if (value<previous) {

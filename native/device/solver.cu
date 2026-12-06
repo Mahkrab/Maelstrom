@@ -35,6 +35,8 @@ __device__ float length(Vector a, Checked &c) {
 __device__ float separation(Vector a, Vector b, Checked &c, unsigned int quantity = 1) {
     return length(c.vector(sub(a,b),quantity),c);
 }
+// d and h are distances in metres. The strict support test and explicit
+// rounded operations preserve the host policy and diagnostic expression order.
 __device__ float poly6(float d, float h, Checked &c) {
     if (d >= h) return 0.0f;
     float h2=c.scalar(h*h,4), d2=c.scalar(d*d,5);
@@ -151,6 +153,8 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
         return;
     }
     if (operation==18) {
+        // One warp cooperates on each row; lane within that warp selects its
+        // register/stride position rather than another particle.
         const auto row=lane/32;
         // Block sizes are multiples of a warp. A tail row therefore exits as
         // a whole warp, leaving every lane named by a shuffle participating.

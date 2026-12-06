@@ -17,6 +17,8 @@ constexpr std::size_t velocity_observation_bytes=16;
 constexpr std::size_t diagnostic_record_count=4;
 constexpr std::size_t diagnostic_records_bytes=diagnostic_record_count*sizeof(std::uint64_t);
 constexpr std::size_t diagnostic_allocation_bytes=diagnostic_records_bytes+sizeof(std::uint64_t);
+// Passed by value from Rust through the bridge to each kernel. Rust checks
+// the matching 160-byte layout and offsets in src/cuda/solver/layout.rs.
 struct SolverSettings {
     std::uint32_t count, padded, planes, validate_pairs;
     float timestep, radius, rest_density, relaxation;
@@ -41,6 +43,8 @@ struct SolverSettings {
     // 0: historical ordered norms; 1: neighbour norms then owner (v1).
     std::uint32_t multiplier_accumulation;
 };
+// The first 16 pointers follow the bridge resource slot order and address
+// context-owned device allocations. The diagnostic pointer follows them.
 struct SolverBuffers {
     Vector *old_position, *old_velocity, *position, *velocity;
     float *density, *constraint, *multiplier;

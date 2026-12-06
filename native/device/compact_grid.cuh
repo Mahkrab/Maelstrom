@@ -74,6 +74,8 @@ extern "C" __global__ void compact_grid(SolverBuffers b, SolverSettings s, unsig
     } else if (operation==31) {
         if (i<=m) { const auto value=offsets[i]+totals[blockIdx.x]; offsets[i]=value; if (i<m) cursors[i]=value; }
     } else if (operation==32) {
+        // Atomic scatter does not order members within a cell. A later complete
+        // row sort restores identity order before any numerical accumulation.
         if (i<s.count && ids[i]!=UINT_MAX) indices[atomicAdd(cursors+ids[i],1U)]=static_cast<std::uint32_t>(i);
     }
 }

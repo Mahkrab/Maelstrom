@@ -126,7 +126,8 @@ unsafe extern "C" {
 }
 
 // Only these private, explicit layouts can cross the solver transfer boundary.
-// Every bit pattern is valid and no value contains references or padding.
+// Every bit pattern is valid and no value contains references or padding. New
+// implementations must preserve those properties for bytewise device copies.
 pub(super) trait Transfer: Copy + Default {}
 impl Transfer for [f32; 3] {}
 impl Transfer for [f32; 4] {}
@@ -135,6 +136,8 @@ impl Transfer for f32 {}
 impl Transfer for u32 {}
 impl Transfer for u64 {}
 
+// The Rc marker prevents moving or sharing this handle across threads. The
+// optional handle is taken on close so Drop cannot destroy the context twice.
 pub(super) struct Context {
     handle: Option<NonNull<c_void>>,
     pub info: DeviceInfo,
@@ -154,6 +157,8 @@ pub(super) struct FinalVectors<'a> {
 }
 
 impl Context {
+    /// Borrow completed position and velocity copies for the returned lifetime.
+    /// A missing pinned staging allocation falls back to the supplied host vectors.
     pub(super) fn final_vectors<'a>(
         &'a mut self,
         count: usize,
@@ -195,9 +200,11 @@ impl Context {
                 velocities: host_velocities,
             });
         }
-        // SAFETY: CUDA host allocations are aligned. The adjacent velocity
-        // block starts on a four-byte boundary. Both layouts admit every bit
-        // pattern, and the checked copy sizes initialise every byte borrowed.
+        // SAFETY: CUDA host allocations are aligned, and position_bytes is a
+        // multiple of four, so both disjoint ranges meet their element alignment.
+        // Checked lengths fit isize; successful completed copies initialise every
+        // byte. Both element layouts admit all bit patterns. The unique context
+        // borrow prevents mutation, replacement or destruction while slices live.
         unsafe {
             Ok(FinalVectors {
                 positions: std::slice::from_raw_parts(staging.cast(), count),
@@ -488,9 +495,11 @@ impl Context {
             .map_err(|_| CudaError::HostAllocation)?;
         output.resize(input.len(), Probe::default());
         let handle = self.handle.ok_or(CudaError::Poisoned)?;
-        // SAFETY: Both slices have the same validated length and explicit C layout.
-        // Native transfers are synchronous; kernel completion precedes download.
-        // The unique handle is live, thread-local and exclusively borrowed here.
+        // SAFETY: The input and separately allocated, initialised output slices
+        // have the same checked length and explicit C layout; their ranges do not
+        // overlap. Native transfers finish their host borrows before returning,
+        // and kernel completion precedes download. The handle is exclusively
+        // borrowed, live and confined to its owning thread.
         unsafe {
             maelstrom_cuda_roundtrip(
                 handle.as_ptr(),

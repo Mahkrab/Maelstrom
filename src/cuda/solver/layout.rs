@@ -2,6 +2,8 @@
 
 use super::{CudaError, ResolvedConfiguration, StepError, Vec3, array};
 
+// Passed by value to the C++ bridge and PTX kernels. Keep field order and
+// offsets in sync with native/abi/solver.h.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(in crate::cuda) struct Settings {
@@ -150,6 +152,8 @@ pub(super) fn max_index_bytes(s: Settings) -> Result<usize, CudaError> {
         .ok_or(CudaError::Capacity)
 }
 
+// Slots match SolverBuffers pointer order; the bridge checks the same capacities
+// before launching. u128 arithmetic prevents overflow before the isize limit.
 pub(super) fn storage_sizes(s: Settings) -> Result<[usize; 16], CudaError> {
     let n = u128::from(s.count);
     let velocity = if n == 0 { 0 } else { n * 12 + 16 };

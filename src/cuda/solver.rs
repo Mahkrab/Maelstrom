@@ -291,6 +291,9 @@ impl CudaSolver {
         self.operation(*s, 12)
     }
 
+    /// Build a candidate from the accepted state without promoting it.
+    /// Cancellation or an error leaves the accepted device vectors untouched;
+    /// the caller validates the returned host snapshot before calling `accept`.
     pub(crate) fn step<const PROFILE: bool>(
         &mut self,
         configuration: &ResolvedConfiguration,

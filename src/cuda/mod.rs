@@ -1,6 +1,6 @@
 //! Optional CUDA resources support the device solver and an independent layout probe.
-//! Successful calls complete before returning. Uncertain device work invalidates
-//! its resource and cannot publish output.
+//! Public host observations complete before returning. Internal solver submissions
+//! may remain queued; uncertain device work invalidates its resource.
 
 use std::{error::Error, fmt};
 
@@ -207,7 +207,8 @@ impl CudaContext {
     /// Copy records to the device, transform them, wait, then return independent
     /// output. Coordinates become `(x + 1, y * -2, z - 0.5)` and markers are XORed
     /// with `0xa5a55a5a`; identities stay exact. Empty input launches no work.
-    /// Input is read-only. No partial result escapes a failed operation.
+    /// Input is read-only. No partial result escapes a failed operation. Capacity,
+    /// host allocation and driver failures are reported as [`CudaError`].
     pub fn roundtrip(&mut self, input: &[Probe]) -> Result<Vec<Probe>, CudaError> {
         checked_bytes(input.len())?;
         #[cfg(feature = "cuda")]

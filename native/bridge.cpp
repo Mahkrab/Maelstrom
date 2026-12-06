@@ -40,7 +40,8 @@ static Status initialise(Resource &r, int ordinal, const char *ptx,
     if (!status.code && (code = d.cuModuleGetFunction_fn(&r.prefix_counts, r.module, "prefix_counts")) != CUDA_SUCCESS) status = {code, 5};
     if (!status.code && (code = d.cuModuleGetFunction_fn(&r.compact_grid, r.module, "compact_grid")) != CUDA_SUCCESS) status = {code, 5};
     // Pageable uploads may return before DMA finishes on the legacy stream.
-    // This private stream must inherit that dependency before reading the data.
+    // CU_STREAM_DEFAULT retains legacy-stream synchronisation; switching to a
+    // non-blocking stream would remove that dependency before kernels read data.
     if (!status.code && (code = d.cuStreamCreate_fn(&r.stream, CU_STREAM_DEFAULT)) != CUDA_SUCCESS) status = {code, 6};
     if (!status.code && (code = d.cuMemAlloc_fn(&r.diagnostic, diagnostic_allocation_bytes)) != CUDA_SUCCESS) status = {code, 7};
     if (!status.code && (code = d.cuMemAllocHost_fn(&r.host_diagnostic, diagnostic_records_bytes)) != CUDA_SUCCESS) status = {code, 7};
