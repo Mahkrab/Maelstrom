@@ -372,6 +372,8 @@ impl Simulation {
         }
         check_cancellation(cancelled)?;
         clock.mark(Stage::Prediction);
+        // Discovery happens once from the predicted snapshot. Later iterations
+        // filter these rows by current distance but do not admit new neighbours.
         let fixed = self
             .backend
             .discover(&positions, self.parameters.support_radius())?;
@@ -405,6 +407,8 @@ impl Simulation {
             clock.mark(Stage::Projection);
         }
 
+        // Reconstruct velocity from the displacement between the previous
+        // accepted positions and the tentative positions after projection.
         let mut particles = crate::storage::vector(positions.len())?;
         for (old, &position_m) in self.accepted.particles.iter().zip(&positions) {
             particles.push(Particle {

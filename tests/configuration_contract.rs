@@ -1,3 +1,7 @@
+//! Resolution preserves recorded values, precedence and comparison identity.
+//! Exact binary32 contract values are compared by bits; invalid overlays cannot
+//! change a previously resolved configuration.
+
 use std::path::Path;
 
 use maelstrom::config::{

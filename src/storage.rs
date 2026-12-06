@@ -79,6 +79,8 @@ impl Scratch {
             .as_mut()
             .ok_or_else(|| io::Error::other("temporary index closed"))?;
         writer.flush()?;
+        // The mutex serialises access to the shared seek cursor. A later append
+        // must seek back to the end after any read.
         self.read_cursor.store(true, Ordering::Relaxed);
         let file = writer.get_mut();
         file.seek(SeekFrom::Start(offset))?;

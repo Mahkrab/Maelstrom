@@ -1,3 +1,6 @@
+//! Scene resolution checks exact construction, stable identity and validation
+//! boundaries; failed construction leaves a prior resolved scene unchanged.
+
 use std::{
     fs,
     path::PathBuf,

@@ -59,6 +59,8 @@ pub(super) fn build(out: &Path) {
         "MAELSTROM_CUDA_ARCH must be a numeric compute capability, e.g. 89"
     );
     let ptx = out.join("roundtrip.ptx");
+    // This translation unit includes the solver and the independent layout probe.
+    // Fix the arithmetic flags to the supported binary32 CUDA contract.
     run(Command::new(toolkit.join("bin/nvcc"))
         .args([
             "--ptx",
@@ -74,6 +76,7 @@ pub(super) fn build(out: &Path) {
         .arg("-o")
         .arg(&ptx));
     let mut bytes = fs::read(&ptx).expect("compiled PTX");
+    // The bridge passes the embedded image to the Driver API as a C string.
     bytes.push(0);
     fs::write(&ptx, bytes).expect("NUL-terminated PTX");
     run(

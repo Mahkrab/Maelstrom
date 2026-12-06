@@ -35,6 +35,9 @@ pub fn post_acceleration_velocity(
 
 /// ### Predicts a position from the accelerated velocity
 ///
+/// Returns `accepted_position + post_acceleration_velocity * timestep`.
+/// Positions are in metres, velocity in metres per second and timestep in seconds.
+///
 /// ### Errors
 ///
 /// Returns [`NumericalError`] for a non-positive timestep, non-finite input or
@@ -57,7 +60,9 @@ pub fn predict_position(
 
 /// ### Rebuilds velocity from the final displacement
 ///
-/// The velocity includes every correction already present in `final_position`.
+/// Returns `(final_position - accepted_position) / timestep` in metres per
+/// second. The displacement includes every correction already present in
+/// `final_position`; Jacobi iterations are not separate physical timesteps.
 ///
 /// ### Errors
 ///

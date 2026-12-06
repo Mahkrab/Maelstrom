@@ -140,6 +140,10 @@ pub struct Execution {
 impl Execution {
     /// Creates a private fixed-size pool, or no workers for serial execution.
     /// Pool creation is setup work and is outside timestep measurements.
+    ///
+    /// # Errors
+    /// Returns an error for invalid or CUDA settings, or if the requested pool
+    /// cannot be built with exactly the requested number of workers.
     pub fn new(mode: ExecutionMode) -> Result<Self, ExecutionError> {
         mode.validate()?;
         match mode {

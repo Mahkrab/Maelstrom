@@ -103,6 +103,8 @@ pub(crate) fn with_execution<E: From<NumericalError>>(
         }
         Ok(sum)
     })?;
+    // Every curl magnitude must be available before any particle forms its
+    // magnitude gradient; `between` is also a cancellation boundary.
     let magnitudes: Vec<f32> =
         execution.map(curl.len(), |i| curl[i].checked_length("vorticity curl"))?;
     between()?;

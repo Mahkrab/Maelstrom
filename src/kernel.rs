@@ -9,6 +9,8 @@ use crate::{NumericalError, math::Vec3, validation};
 
 /// ### Calculates a Poly6 density weight
 ///
+/// For distance `r` and support radius `h` in metres, the interior weight is
+/// `315 * (h^2 - r^2)^3 / (64 * pi * h^9)`, in inverse cubic metres.
 /// The kernel has strict support:
 ///
 /// - `distance < support_radius` returns the Poly6 weight;
@@ -17,7 +19,7 @@ use crate::{NumericalError, math::Vec3, validation};
 /// ### Errors
 ///
 /// Returns [`NumericalError`] when `distance` is negative or non-finite, when
-/// `support_radius`  is not positive and finite, or when an intermediate value
+/// `support_radius` is not positive and finite, or when an intermediate value
 /// cannot be represented by `f32`.
 pub fn poly6(distance: f32, support_radius: f32) -> Result<f32, NumericalError> {
     validation::non_negative_scalar("kernel distance", distance)?;
@@ -44,6 +46,8 @@ pub fn poly6(distance: f32, support_radius: f32) -> Result<f32, NumericalError> 
 
 /// ### Calculates a Spiky correction direction
 ///
+/// For displacement `d`, length `r` and support `h` in metres, this is
+/// `-45 * (h - r)^2 * d / (pi * h^6 * r)`, in inverse fourth metres.
 /// A zero displacement has no unique direction, so it returns [`Vec3::ZERO`].
 /// Displacements at or beyond `support_radius` also return zero.
 ///

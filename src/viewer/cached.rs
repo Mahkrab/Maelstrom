@@ -124,6 +124,8 @@ impl Reader {
     fn get(&self, index: u64) -> Result<Option<Frame>, RenderError> {
         Ok(self.request(index, index)?.map(|(_, frame)| frame))
     }
+    // Request read-ahead at index and return the newest available observation
+    // in [minimum, index]. Matching bounds make a seek wait for an exact frame.
     fn request(&self, index: u64, minimum: u64) -> Result<Option<(u64, Frame)>, RenderError> {
         let (lock, wake) = &*self.shared;
         let mut s = lock
@@ -418,6 +420,8 @@ impl CachedWindow {
         }
         let was_loading = self.current.is_none() || self.index != self.wanted;
         let had_frame = self.current.is_some();
+        // Only real-time playback can display an intermediate completed read.
+        // Explicit seeks and frame-accurate playback require the requested index.
         let minimum = if self.policy == CachePlayback::RealTime && !self.seeking {
             if self.wanted >= self.index {
                 self.index

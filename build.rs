@@ -10,6 +10,7 @@ mod cuda;
 mod identity;
 
 fn main() {
+    // Watch the directories so a new bundled input also regenerates the catalogue.
     for directory in ["scenes", "config", "build_support"] {
         println!("cargo:rerun-if-changed={directory}");
     }

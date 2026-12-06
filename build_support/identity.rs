@@ -28,6 +28,9 @@ pub(super) fn export() {
     for directory in ["src", "native", "build_support", "scenes", "config"] {
         files(std::path::Path::new(directory), &mut paths);
     }
+    // Keep the fingerprint independent of checkout location and traversal order.
+    // Hash relative paths and length-delimited contents, including native inputs
+    // in CPU builds so provenance identifies the full production source.
     paths.sort();
     let mut digest = Sha256::new();
     for path in paths {
@@ -68,6 +71,7 @@ pub(super) fn export() {
             .unwrap_or_else(|| "unavailable".into());
         println!("cargo:rustc-env=MAELSTROM_EXPORT_{name}={value}");
     }
+    // File triggers cover edits. Directory triggers also cover newly added inputs.
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=native");
     for name in ["HEAD", "index"] {

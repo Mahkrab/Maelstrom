@@ -52,9 +52,11 @@ pub fn derive_reference_lattice(
 ///
 /// `maximum_support_ratio` bounds the finite enumeration performed during
 /// input resolution. Offsets are visited in ascending `(a, b, c)` order.
+/// The mass-divided rest density is the sum of Poly6 weights in inverse cubic
+/// metres; particle mass is physical rest density divided by that sum.
 ///
 /// ### Errors
-/// TODO: Change to list. <sub>I should really standardise this...</sub>
+///
 /// Returns [`NumericalError`] when an input is invalid, the support ratio is
 /// greater than `maximum_support_ratio`, an index range is unrepresentable, or
 /// an intermediate calculation is non-finite.

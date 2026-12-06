@@ -50,6 +50,8 @@ pub fn domain_bounds(planes: &[Plane]) -> Option<(V, V)> {
     }
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
+    // A feasible triple-plane intersection is a candidate extremum. Solve for
+    // the point by determinants and keep it only if it satisfies every plane.
     for i in 0..planes.len() {
         for j in i + 1..planes.len() {
             for k in j + 1..planes.len() {

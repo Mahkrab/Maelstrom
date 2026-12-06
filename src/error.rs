@@ -21,7 +21,7 @@ pub enum NumericalError {
     NonFiniteScalar { quantity: &'static str, value: f32 },
     /// At least one component of a vector input is NaN or infinite.
     NonFiniteVector { quantity: &'static str },
-    /// A value that must be greatder than zero, is zero, or negative.
+    /// A value that must be greater than zero is zero or negative.
     NonPositiveScalar { quantity: &'static str, value: f32 },
     /// A value that may be zero is negative.
     NegativeScalar { quantity: &'static str, value: f32 },
@@ -40,7 +40,7 @@ pub enum NumericalError {
     NonUnitPlaneNormal { length_squared: f32, tolerance: f32 },
     /// The tolerance used to check a plane normal is negative or non-finite.
     InvalidUnitTolerance { tolerance: f32 },
-    /// There is not exactly onee interaction row for each particle.
+    /// There is not exactly one interaction row for each particle.
     InteractionSetCount { expected: usize, actual: usize },
     /// An interaction row refers to a particle that does not exist.
     InteractionIndexOutOfBounds {

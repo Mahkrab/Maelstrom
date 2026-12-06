@@ -1,7 +1,8 @@
 //! # Shared numerical validation
 //!
 //! Small checks used by the public maths APIs to report consistent
-//! [`NumericalError`] values.
+//! [`NumericalError`] values. Input checks and intermediate-result checks use
+//! distinct variants so callers can distinguish invalid input from overflow.
 
 use crate::{NumericalError, math::Vec3};
 

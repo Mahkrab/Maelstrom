@@ -16,13 +16,13 @@ impl ArtificialPressure {
     /// ### Creates validated artificial-pressure settings
     ///
     /// `reference_separation` must be strictly between zero and
-    /// `support_radius` so its Poly6 weight can be used a a denominator.
+    /// `support_radius` so its Poly6 weight can be used as a denominator.
     ///
     /// ### Errors
     ///
     /// Returns [`NumericalError`] when an input is non-finite, when `strength`
     /// is negative, when `exponent` or `support_radius` is not positive, or
-    /// when the reference sepration lies outside `(0, support_radius)`.
+    /// when the reference separation lies outside `(0, support_radius)`.
     pub fn new(
         strength: f32,
         reference_separation: f32,

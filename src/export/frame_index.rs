@@ -7,6 +7,8 @@ use serde::{
     ser::{Error, SerializeSeq},
 };
 
+// Little-endian index, accepted step and f64 time, then three 32-byte digests.
+// The deterministic PNG name is derived from the index when the row is read.
 const ROW: u64 = 120;
 pub(crate) struct FrameIndex {
     file: Scratch,

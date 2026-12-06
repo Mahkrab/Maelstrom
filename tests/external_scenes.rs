@@ -1,3 +1,6 @@
+//! Checked-in external scenes pass through the same versioned loader used by
+//! callers, retaining their declared geometry and resolved configuration.
+
 use std::{fs, path::PathBuf};
 
 use maelstrom::{

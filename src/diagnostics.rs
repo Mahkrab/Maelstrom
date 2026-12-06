@@ -79,10 +79,12 @@ pub struct CflDiagnostic {
 
 /// ### Checks a timestep against particle velocities
 ///
-/// Velocities are read in slice order *like pie*. Equality with a finite limit passes. If
+/// Velocities are read in slice order. Equality with a finite limit passes. If
 /// every speed is zero, the function returns [`CflLimit::Unbounded`] without
 /// dividing by zero.
 ///
+/// The finite limit is `cfl_factor * particle_diameter / maximum_speed`,
+/// in seconds when diameter is in metres and speed is in metres per second.
 /// The result is diagnostic only: this function never changes `timestep`.
 ///
 /// ### Errors

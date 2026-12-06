@@ -80,6 +80,7 @@ impl Clock {
     fn time(&self, index: usize) -> Result<f64, RenderError> {
         Ok(self.times.get(index)? - self.origin)
     }
+    /// Returns the last stored frame at or before the current presentation time.
     pub fn frame(&self) -> Result<usize, RenderError> {
         let (mut first, mut end) = (0, self.times.len());
         while first < end {

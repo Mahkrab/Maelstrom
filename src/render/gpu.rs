@@ -84,6 +84,7 @@ impl VertexUpload {
         if size as u64 > limit {
             return Err(RenderError("geometry exceeds graphics buffer limit".into()));
         }
+        // Keep the most recently uploaded bytes to skip writes on identical redraws.
         let changed = self.bytes.len() != size
             || self
                 .bytes
@@ -472,7 +473,8 @@ impl Graphics {
     ) -> Result<(), RenderError> {
         self.draw_timed(target, depth, scene, overlay).map(|_| ())
     }
-    /// Draws the same scene while reporting CPU stage intervals.
+    /// Submits the same scene while reporting host elapsed time for preparation,
+    /// vertex uploads and submission. Device execution can continue after return.
     pub fn draw_timed(
         &self,
         target: &wgpu::TextureView,
@@ -491,6 +493,8 @@ impl Graphics {
             ));
         }
         let (right, up, forward, distance) = scene.camera.basis()?;
+        // Subtract the eye in f64 before scaling into the shader's coordinate
+        // system. Radius and clip planes use the same eye-to-target scale.
         let convert = |p| -> Result<[f32; 3], RenderError> {
             let d = sub(p, scene.camera.eye_m);
             let result = [

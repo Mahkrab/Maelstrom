@@ -182,6 +182,8 @@ impl Sequence {
             .checked_div(stride)
             .and_then(|n| n.checked_add(1))
             .and_then(|n| n.checked_add(u64::from(!last.is_multiple_of(stride))));
+        // A cached excerpt uses the source cache's schedule and its frame-index
+        // selection. A direct export starts at zero and includes the final step.
         let cached = if m.schema_version == 2 {
             if m.kind.as_deref() != Some("maelstrom-cache-render") {
                 return Err(error("unsupported schema-2 render kind"));

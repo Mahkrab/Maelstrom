@@ -86,6 +86,8 @@ pub fn compute_jacobi_stage_with_execution(
     }
     validate_snapshot(positions, fixed_interactions)?;
     let count = positions.len();
+    // Complete each pass before starting the next: even a later active-row
+    // error takes precedence over an earlier particle multiplier error.
     let active_sets = execution.map(count, |particle| {
         active_from_validated_snapshot(
             particle,

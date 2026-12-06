@@ -5,7 +5,7 @@
 
 use crate::{NumericalError, math::Vec3, validation};
 
-/// ### Plane whose normal points inato the permitted halfspace
+/// ### Plane whose normal points into the permitted halfspace
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     normal: Vec3,
@@ -67,9 +67,10 @@ impl Plane {
         self.offset
     }
 
-    /// ### Calculates the signed plain constraint
+    /// ### Calculates the signed plane constraint
     ///
-    /// A negative value means that `point` is outside the permitted halfspace.
+    /// The constraint is `normal.dot(point) - offset`, in metres for a unit
+    /// normal. A negative value is outside the permitted halfspace.
     ///
     /// ### Errors
     ///
@@ -93,7 +94,7 @@ impl Plane {
     /// ### Errors
     ///
     /// Returns [`NumericalError`] when the point or projection becomes
-    /// ninfinite.
+    /// non-finite.
     pub fn project(self, point: Vec3) -> Result<Vec3, NumericalError> {
         let constraint = self.constraint(point)?;
         if constraint >= 0.0 {

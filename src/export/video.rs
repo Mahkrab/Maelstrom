@@ -225,6 +225,8 @@ impl Encoder {
         }
     }
     fn finish(&mut self, cancelled: &mut impl FnMut() -> bool) -> Result<(), ExportError> {
+        // Closing the sender lets the writer drain its last frame and close
+        // stdin so FFmpeg can finish the container.
         self.input.take();
         let status = loop {
             if cancelled() {

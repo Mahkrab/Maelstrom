@@ -77,3 +77,25 @@ frame timing, quality and cancellation.
 The executable's help lists commands and options without examples. Examples live in
 these guides. Backend improvements do not establish physical accuracy or a particular
 real-time particle capacity; measurements need a declared workload and environment.
+
+## Source guide
+
+The CLI in `src/cli/` resolves inputs before it calls the library.
+`src/simulation/` owns accepted state and transactional timesteps. The CPU paths
+use `src/fluid/`, `src/neighbours/` and a shared execution policy. The CUDA path
+uses `src/cuda/` for launch orchestration and ownership of the native context.
+Live viewing, export and playback consume accepted observations through the
+application, cache and presentation modules.
+
+```text
+build_support/   Bundled inputs, build identity and optional CUDA compilation
+native/abi/      Shared host and device record layouts
+native/host/     CUDA driver loading and context resources
+native/device/   Device kernels and numerical helpers
+tests/           CLI and library tests, including stand-alone native checks
+experiments/     Isolated solver and numerical research
+```
+
+Cargo builds the application and its optional PTX module. The
+[native verification commands](docs/compact-grid.md#reproduction) build the
+stand-alone native test and attribution tools with CMake and Ninja.

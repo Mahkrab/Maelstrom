@@ -3,6 +3,11 @@
 
 use std::{fs, io, path::Path};
 
+/// Emit compile-time scene, configuration and presentation lookup tables.
+///
+/// A package directory supplies all three TOML files. Loose TOML scenes remain
+/// valid for older inputs. Validate names and reject symlinked inputs before
+/// emitting any includes.
 pub fn generate(root: &Path) -> io::Result<String> {
     let mut scenes = Vec::new();
     let mut configurations = Vec::new();

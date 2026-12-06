@@ -140,7 +140,7 @@ pub struct JacobiStage {
 ///
 /// ### Errors
 ///
-/// Returns [`NumericalError`] for invalid intraction data, a missing particle,
+/// Returns [`NumericalError`] for invalid interaction data, a missing particle,
 /// a non-positive support radius, a non-finite position or a non-finite distance.
 pub fn active_interactions(
     particle: usize,
@@ -180,7 +180,7 @@ pub fn estimate_density(
     })
 }
 
-/// ### Calculates massdivided particle density
+/// ### Calculates mass-divided particle density
 ///
 /// Terms are added in ascending particle-index order, including the particle's
 /// own Poly6 weight at its ordered position.
@@ -257,8 +257,10 @@ pub fn substituted_directions(
 
 /// ### Calculates a relaxed constraint multiplier
 ///
-/// Squared directions are summed in ascending particle-index order, including
-/// the owner at its ordered position.
+/// The multiplier is `-C / (sum(|g_k|^2) + epsilon)`, where `C` is the
+/// dimensionless density constraint, `g_k` are substituted directions and
+/// `epsilon` is the positive relaxation term. Squared directions are summed
+/// in ascending particle-index order, including the owner at its position.
 ///
 /// ### Errors
 ///
@@ -363,6 +365,7 @@ fn normalised_density_from_active(
     let mut density = 0.0_f32;
     let mut self_added = false;
 
+    // Insert the self term at its index to preserve binary32 rounding.
     for &neighbour in active {
         if !self_added && particle < neighbour {
             density =

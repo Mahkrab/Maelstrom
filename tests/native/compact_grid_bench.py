@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Collect alternating Driver-only grid/sort samples; preserve every raw result."""
+"""Collect alternating CUDA grid/sort comparisons in a new evidence directory.
+
+Driver-only runs time one complete discovery after an untimed discovery; event
+attribution and traffic counters come from separate work. With ``--steps``, each
+process starts a new Simulation, completes accepted warm-up steps, then measures
+the requested accepted steps. That mode requires exact final-state and diagnostic
+hash agreement for every run of a distribution and particle count. Child stdout
+and stderr, JSON samples, executable/PTX hashes and GPU details are retained.
+"""
 import argparse
 import hashlib
 import json
@@ -52,6 +60,8 @@ def main():
                             command = [str(args.executable.resolve()), str(size), distribution, str(args.steps)]
                             if policy == "sort" and args.sort_executable is not None:
                                 command[0] = str(args.sort_executable.resolve())
+                            # Select the policy in each fresh process; solver policy
+                            # is read at construction and must not change within a run.
                             environment["MAELSTROM_CUDA_SPATIAL_INDEX"] = policy
                         if args.steps is not None and args.warmup != 1:
                             command.append(str(args.warmup))
@@ -67,6 +77,8 @@ def main():
                             if args.steps is not None:
                                 key = (distribution, size)
                                 observed = (record["accepted_state_sha256"], record["diagnostics_sha256"])
+                                # Check all policies and repetitions against the first
+                                # observed trajectory, not merely each adjacent pair.
                                 expected = hashes.setdefault(key, observed)
                                 if expected != observed:
                                     raise RuntimeError(f"exact state or diagnostic mismatch: {stem}")
