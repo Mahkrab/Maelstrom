@@ -21,6 +21,7 @@ use crate::{NumericalError, math::Vec3, validation};
 /// Returns [`NumericalError`] when `distance` is negative or non-finite, when
 /// `support_radius` is not positive and finite, or when an intermediate value
 /// cannot be represented by `f32`.
+#[inline]
 pub fn poly6(distance: f32, support_radius: f32) -> Result<f32, NumericalError> {
     validation::non_negative_scalar("kernel distance", distance)?;
     validation::positive_scalar("support radius", support_radius)?;
@@ -56,6 +57,7 @@ pub fn poly6(distance: f32, support_radius: f32) -> Result<f32, NumericalError> 
 /// Returns [`NumericalError`] when an input is non-finite, when
 /// `support_radius` is not positive, or when an intermediate value cannot be
 /// represented by `f32`.
+#[inline]
 pub fn spiky_direction(displacement: Vec3, support_radius: f32) -> Result<Vec3, NumericalError> {
     validation::finite_vector("kernel displacement", displacement)?;
     validation::positive_scalar("support radius", support_radius)?;
