@@ -6,6 +6,7 @@ mod arguments;
 mod bundle;
 mod bundled;
 mod cache;
+mod cancellation;
 #[cfg(feature = "render")]
 mod export;
 mod inputs;
@@ -26,10 +27,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::Ordering,
 };
 
 use clap::{CommandFactory, FromArgMatches};
@@ -374,13 +372,9 @@ fn execute_run(
     paced: bool,
 ) -> Result<u8, CliError> {
     check_destinations(output)?;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let signal_flag = Arc::clone(&cancelled);
-    ctrlc::set_handler(move || signal_flag.store(true, Ordering::Relaxed)).map_err(|error| {
-        CliError {
-            code: 1,
-            message: format!("could not install Ctrl-C handler: {error}"),
-        }
+    let cancelled = cancellation::install().map_err(|error| CliError {
+        code: 1,
+        message: format!("could not install Ctrl-C handler: {error}"),
     })?;
     if cli.verbose {
         writeln!(io::stderr().lock(), "maelstrom: running {} steps; checkpoints {:?}; Ctrl-C preserves the last accepted state", request.steps, request.checkpoints)

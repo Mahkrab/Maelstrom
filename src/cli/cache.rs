@@ -6,18 +6,8 @@ use super::{
     storage::Storage,
 };
 use maelstrom::cache::{BakeRequest, Cache};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-fn cancellation() -> Result<Arc<AtomicBool>, CliError> {
-    let flag = Arc::new(AtomicBool::new(false));
-    let signal = flag.clone();
-    ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))
-        .map_err(|e| CliError::input(e.to_string()))?;
-    Ok(flag)
-}
 fn failure(error: impl std::fmt::Display, cancel: &AtomicBool) -> CliError {
     CliError {
         code: if cancel.load(Ordering::Relaxed) {
@@ -30,7 +20,7 @@ fn failure(error: impl std::fmt::Display, cancel: &AtomicBool) -> CliError {
 }
 
 pub(super) fn manage(cli: &Cli, storage: &Storage, command: &CacheCommand) -> Result<u8, CliError> {
-    let cancel = cancellation()?;
+    let cancel = super::cancellation::install().map_err(|e| CliError::input(e.to_string()))?;
     match command {
         CacheCommand::Bake(args) => {
             let resolved = super::inputs::resolve_in(&args.inputs, storage)?;
@@ -150,7 +140,7 @@ pub(super) fn render(cli: &Cli, args: &CacheRender) -> Result<u8, CliError> {
         every: args.every.unwrap_or(1),
     };
     let selected = super::presentation::resolve(None, &args.presentation)?;
-    let cancel = cancellation()?;
+    let cancel = super::cancellation::install().map_err(|e| CliError::input(e.to_string()))?;
     let mut bar = Progress::new();
     let result = render_cache_with_summary(
         CachedRenderRequest {

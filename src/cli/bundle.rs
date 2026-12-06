@@ -187,10 +187,7 @@ pub(super) fn compile(cli: &Cli, storage: &Storage, args: &Compile) -> Result<u8
         export::{ExportRequest, Source},
         render::GraphicsSelection,
     };
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
+    use std::sync::atomic::Ordering;
     let resolved = super::inputs::resolve_in(&args.inputs, storage)?;
     let steps = resolved.steps(&args.limit)?;
     let scene = resolved
@@ -231,10 +228,7 @@ pub(super) fn compile(cli: &Cli, storage: &Storage, args: &Compile) -> Result<u8
                 .join(format!("run-{}-{}", time.as_nanos(), std::process::id()))
         }
     };
-    let cancel = Arc::new(AtomicBool::new(false));
-    let signal = Arc::clone(&cancel);
-    ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))
-        .map_err(|e| CliError::input(e.to_string()))?;
+    let cancel = super::cancellation::install().map_err(|e| CliError::input(e.to_string()))?;
     let schedule = maelstrom::export::FrameSchedule::new(steps, settings.step_stride)
         .map_err(|e| CliError::input(e.to_string()))?;
     let hz = 1.0

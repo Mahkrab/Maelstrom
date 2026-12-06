@@ -18,20 +18,18 @@ pub(super) fn launch(view: &View, storage: &super::storage::Storage) -> Result<u
             "--cache-playback and --allow-partial require --cache".into(),
         ));
     }
+    let presentation_options = super::arguments::PresentationOptions {
+        render_config: view.render_config.clone(),
+        width: view.width,
+        height: view.height,
+        fit_camera: view.fit_camera,
+        no_fit_camera: view.no_fit_camera,
+        ..Default::default()
+    };
     if let Some(path) = &view.cache {
         let cache = maelstrom::cache::Cache::open(path, view.allow_partial)
             .map_err(|e| CliError::input(e.to_string()))?;
-        let selected = super::presentation::resolve(
-            None,
-            &super::arguments::PresentationOptions {
-                render_config: view.render_config.clone(),
-                width: view.width,
-                height: view.height,
-                fit_camera: view.fit_camera,
-                no_fit_camera: view.no_fit_camera,
-                ..Default::default()
-            },
-        )?;
+        let selected = super::presentation::resolve(None, &presentation_options)?;
         maelstrom::viewer::run_cache(
             cache,
             selected.effective.settings,
@@ -71,14 +69,6 @@ pub(super) fn launch(view: &View, storage: &super::storage::Storage) -> Result<u
             0,
             128,
         ),
-    };
-    let presentation_options = super::arguments::PresentationOptions {
-        render_config: view.render_config.clone(),
-        width: view.width,
-        height: view.height,
-        fit_camera: view.fit_camera,
-        no_fit_camera: view.no_fit_camera,
-        ..Default::default()
     };
     let selected = super::presentation::resolve(Some(&resolved), &presentation_options)?;
     let fit_camera = selected.effective.camera_mode == maelstrom::presentation::CameraMode::Fit;
