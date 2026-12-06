@@ -52,6 +52,14 @@ Passing the probe does not qualify a fluid workload or physical accuracy.
 
 ## Implementation and numerical limits
 
+Cargo builds `native/bridge.cpp` for host-side resource management and launches.
+`native/host/context.h` owns the driver table and context resources.
+`native/abi/` contains the POD layouts read across the Rust, host C++ and device
+boundaries. `native/kernels.cu` is the single PTX entry point. Its sources under
+`native/device/` implement the solver phases, spatial indexing and observation
+kernels. Keeping these sources in one translation unit preserves the launch
+interfaces and lets nvcc see the existing device helpers together.
+
 Each solver owns a context, module, private stream and persistent scratch.
 It constructs, uses and destroys them on one thread; the resource is neither Send nor
 Sync. Native calls restore the previous context and complete borrowed host transfers
@@ -166,8 +174,9 @@ snapshot API; this change does not introduce lazy snapshots or thread-shared dev
 Ordered binary32 sums, denormals, round-to-nearest division/square root and disabled
 contraction preserve the supported arithmetic. Native power alternatives diverged on
 the retained trajectories. The narrow positive-base/exponent implementation in
-`native/power.cuh` follows the tested host approximation using binary64 intermediates;
-its Arm-derived code retains the MIT licence in `native/power-LICENSE`.
+`native/device/power.cuh` follows the tested host approximation using binary64
+intermediates. Its Arm-derived code retains the MIT licence in
+`native/device/power-LICENSE`.
 For exponent four, the fast path reconstructs the retained binary64 quartic and its
 binary32 rounding with integer products. A binary32 input has a 24-bit significand:
 its square fits 48 bits and its fourth power fits 96. The high and low halves of
@@ -177,7 +186,7 @@ set and accepted output bits are unchanged; the remaining inputs still use the
 retained approximation. No position-correction accumulation or error check changes.
 Inputs near a rounding midpoint, subnormal or extreme outputs, and other exponents
 use the retained approximation. This preserves its bits rather than substituting a
-different `powf` result. `native/power_exhaustive.cu` compares every non-negative
+different `powf` result. `native/device/power_exhaustive.cu` compares every non-negative
 binary32 word with the reference and demonstrates why an unguarded quartic differs.
 It also checks every guard decision and accepted value against the retained
 binary64 implementation.
@@ -250,7 +259,7 @@ optional argument selects 32, 64, 128 or 256 threads:
 
 ```sh
 /usr/local/cuda/bin/nvcc --std=c++17 --fmad=false --ftz=false --prec-div=true \
-  --prec-sqrt=true -O3 --gpu-architecture=compute_89 native/power_exhaustive.cu \
+  --prec-sqrt=true -O3 --gpu-architecture=compute_89 native/device/power_exhaustive.cu \
   -o /tmp/maelstrom-power-exhaustive
 /tmp/maelstrom-power-exhaustive 128
 ```

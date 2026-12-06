@@ -1,5 +1,5 @@
 // A bounded, independent layout/launch check; it does not advance fluid state.
-#include "probe.h"
+#include "../abi/probe.h"
 
 extern "C" __global__ void roundtrip(Probe *values, unsigned int count) {
     const auto i = static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;

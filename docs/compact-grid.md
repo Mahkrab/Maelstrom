@@ -101,9 +101,14 @@ CUDA_HOME=/usr/local/cuda cargo test --locked --offline --features cuda --lib cu
 MAELSTROM_CUDA_SPATIAL_INDEX=sort CUDA_HOME=/usr/local/cuda cargo test --locked --offline --features cuda --lib cuda:: -- --include-ignored
 CUDA_HOME=/usr/local/cuda cargo test --locked --offline --features cuda --test cuda_execution --test cuda_boundary -- --include-ignored
 MAELSTROM_CUDA_SPATIAL_INDEX=sort CUDA_HOME=/usr/local/cuda cargo test --locked --offline --features cuda --test cuda_execution --test cuda_boundary -- --include-ignored
-c++ -std=c++17 -O2 -Wall -Wextra -Werror -I/usr/local/cuda/include tests/native/tests.cpp -ldl -o /tmp/maelstrom-native-tests
-/tmp/maelstrom-native-tests
+cmake -S tests/native -B build/native -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCUDAToolkit_ROOT=/usr/local/cuda
+cmake --build build/native
+ctest --test-dir build/native --output-on-failure
 ```
+
+The native CMake targets compile the injected-driver tests and the standalone
+attribution tools. Cargo still builds the application and its embedded PTX.
 
 Build the attribution harness and the complete Simulation example. `PTX` must be
 the `roundtrip.ptx` from this exact build; use a dedicated `CARGO_TARGET_DIR` when
@@ -112,10 +117,9 @@ they do not load or continue saved observations.
 
 ```sh
 CUDA_HOME=/usr/local/cuda cargo build --locked --offline --release --features cuda --example compact_grid_step_bench
-c++ -std=c++17 -O2 -Wall -Wextra -Werror -I/usr/local/cuda/include tests/native/compact_grid_bench.cpp -ldl -o /tmp/compact-grid-bench
 # Set this to the matching target/release/build/maelstrom-*/out/roundtrip.ptx.
 PTX=/absolute/path/to/roundtrip.ptx
-python3 tests/native/compact_grid_bench.py /tmp/compact-grid-bench "$PTX" /tmp/grid-attribution
+python3 tests/native/compact_grid_bench.py build/native/compact_grid_bench "$PTX" /tmp/grid-attribution
 python3 tests/native/compact_grid_bench.py target/release/examples/compact_grid_step_bench "$PTX" /tmp/grid-steps --steps 12 --warmup 5
 MAELSTROM_GRID_BENCH_PROFILE=1 target/release/examples/compact_grid_step_bench 1048576 normal 3
 ```

@@ -1,6 +1,6 @@
 // Each lane owns a particle row. Stream-ordered launches complete whole snapshots
 // before dependent work; no floating-point atomics or block-local stage barriers.
-#include "solver.h"
+#include "../abi/solver.h"
 #include <cmath>
 #include <climits>
 #include <cfloat>
