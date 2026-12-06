@@ -71,18 +71,19 @@ def main():
                         (args.output / f"{stem}.stderr").write_text(result.stderr)
                         if result.returncode:
                             raise RuntimeError(f"{stem} exited {result.returncode}: {result.stderr}")
-                        for line in result.stdout.splitlines():
-                            record = json.loads(line)
-                            record["pair"] = pair
-                            if args.steps is not None:
-                                key = (distribution, size)
-                                observed = (record["accepted_state_sha256"], record["diagnostics_sha256"])
-                                # Check all policies and repetitions against the first
-                                # observed trajectory, not merely each adjacent pair.
-                                expected = hashes.setdefault(key, observed)
-                                if expected != observed:
-                                    raise RuntimeError(f"exact state or diagnostic mismatch: {stem}")
-                            samples.write(json.dumps(record) + "\n")
+                        lines = result.stdout.splitlines()
+                        if len(lines) != 1:
+                            parser.exit(1, f"{stem}: expected one JSON sample, received {len(lines)}\n")
+                        record = json.loads(lines[0])
+                        record["pair"] = pair
+                        if args.steps is not None:
+                            key = (distribution, size)
+                            observed = (record["accepted_state_sha256"], record["diagnostics_sha256"])
+                            # Check each observation against the first trajectory.
+                            expected = hashes.setdefault(key, observed)
+                            if expected != observed:
+                                raise RuntimeError(f"exact state or diagnostic mismatch: {stem}")
+                        samples.write(json.dumps(record) + "\n")
                         samples.flush()
                 print(f"completed {distribution}: {size}", flush=True)
 
