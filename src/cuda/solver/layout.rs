@@ -93,7 +93,7 @@ pub(super) fn settings(
 // Dense-grid admission is bounded both absolutely and relative to occupied
 // particles. Sparse volumes retain the existing sorted GPU path. Width is the
 // shared exact power of two >= radius, keeping the adjacent-cell radius at one.
-const MAX_GRID_CELLS: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_GRID_CELLS: u64 = 16 * 1024 * 1024;
 pub(super) fn tile_base(s: Settings) -> usize {
     if s.tile_base == 0 {
         s.padded as usize * 4

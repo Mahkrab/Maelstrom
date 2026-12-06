@@ -19,6 +19,8 @@ use crate::{
 };
 pub(super) use layout::Settings;
 use layout::{configure_grid, max_index_bytes, settings, storage_sizes, tile_base};
+#[cfg(test)]
+use layout::MAX_GRID_CELLS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParticleLayout {
