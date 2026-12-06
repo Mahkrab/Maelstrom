@@ -88,9 +88,11 @@ impl VertexUpload {
         let changed = self.bytes.len() != size
             || self
                 .bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(values)
-                .any(|(bytes, value)| bytes != value.to_ne_bytes());
+                .any(|(bytes, value)| *bytes != value.to_ne_bytes());
         if changed {
             self.bytes
                 .try_reserve(size.saturating_sub(self.bytes.len()))
