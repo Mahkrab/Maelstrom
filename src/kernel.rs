@@ -35,12 +35,20 @@ pub fn poly6(distance: f32, support_radius: f32) -> Result<f32, NumericalError> 
         validation::finite_result("squared kernel distance", distance * distance)?;
     let support_term =
         validation::finite_result("Poly6 support term", support_squared - distance_squared)?;
-    let support_ninth =
-        validation::finite_result("support radius to the ninth power", support_radius.powi(9))?;
+    // Match the CUDA multiplication tree so constant radii round in the same
+    // order as runtime radii, even when this kernel is inlined.
+    let support_fourth = support_squared * support_squared;
+    let support_eighth = support_fourth * support_fourth;
+    let support_ninth = validation::finite_result(
+        "support radius to the ninth power",
+        support_radius * support_eighth,
+    )?;
     let denominator = validation::finite_result("Poly6 denominator", 64.0 * PI * support_ninth)?;
     let coefficient = validation::finite_result("Poly6 coefficient", 315.0 / denominator)?;
-    let support_term_cubed =
-        validation::finite_result("cubed Poly6 support term", support_term.powi(3))?;
+    let support_term_cubed = validation::finite_result(
+        "cubed Poly6 support term",
+        support_term * (support_term * support_term),
+    )?;
 
     validation::finite_result("Poly6 value", coefficient * support_term_cubed)
 }
@@ -67,8 +75,12 @@ pub fn spiky_direction(displacement: Vec3, support_radius: f32) -> Result<Vec3, 
         return Ok(Vec3::ZERO);
     }
 
-    let support_sixth =
-        validation::finite_result("support radius to the sixth power", support_radius.powi(6))?;
+    let support_squared = support_radius * support_radius;
+    let support_fourth = support_squared * support_squared;
+    let support_sixth = validation::finite_result(
+        "support radius to the sixth power",
+        support_squared * support_fourth,
+    )?;
     let denominator = validation::finite_result("Spiky denominator", PI * support_sixth)?;
     let coefficient = validation::finite_result("Spiky coefficient", -45.0 / denominator)?;
     let remaining_support =

@@ -59,6 +59,33 @@ fn poly6_has_exact_zero_at_and_above_strict_support() {
 }
 
 #[test]
+fn constant_and_runtime_kernel_inputs_preserve_the_same_bits() {
+    // The original powi lowering differed when the optimiser folded these
+    // arguments. CUDA obtains the same values through runtime settings.
+    let runtime_distance = std::hint::black_box(0.04_f32);
+    let runtime_radius = std::hint::black_box(0.2_f32);
+    assert_eq!(
+        poly6(0.04, 0.2).unwrap().to_bits(),
+        poly6(runtime_distance, runtime_radius).unwrap().to_bits(),
+    );
+
+    let literal = spiky_direction(Vec3::new(0.04, 0.0, 0.0), 0.2).unwrap();
+    let runtime = spiky_direction(Vec3::new(runtime_distance, 0.0, 0.0), runtime_radius).unwrap();
+    assert_eq!(
+        [
+            literal.x.to_bits(),
+            literal.y.to_bits(),
+            literal.z.to_bits()
+        ],
+        [
+            runtime.x.to_bits(),
+            runtime.y.to_bits(),
+            runtime.z.to_bits()
+        ],
+    );
+}
+
+#[test]
 fn poly6_rejects_every_invalid_argument_domain() {
     // Distance must be finite and non-negative.
     assert!(matches!(
