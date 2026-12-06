@@ -1,6 +1,5 @@
 .mkconfig/
 target/
-**/target/
 build/
 dist/
 *.bin
@@ -13,4 +12,3 @@ dist/
 .codex
 .agents
 AGENTS.md
-/target
