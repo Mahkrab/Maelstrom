@@ -18,8 +18,9 @@ all sums are exact u32 integers bounded by particle count (currently at most 2^3
 `SolverSettings` extends the private by-value Rust/C++ ABI with signed grid minima,
 u32 dimensions and cell count, and a u64 tile-offset base. The spatial-layout
 policy follows that trailer base; the checked settings size is 160 bytes.
-`SolverBuffers` also includes the layout scratch pointers. The FFI entry points
-in `native.rs`/`probe.h` are unchanged. The compact entry point takes the same
+`SolverBuffers` also includes the layout scratch pointers. The FFI declarations
+are in `src/cuda/native.rs` and share record layouts with `native/abi/`.
+The compact entry point takes the same
 three kernel arguments as the other solver entry points. Sixteen persistent
 slots include lazily allocated layout scratch; the grid's existing arrays and
 fourteen original slot meanings are unchanged.
