@@ -78,6 +78,9 @@ pub struct NumericalModel {
     /// Mass and correction-refinement convention, retained independently of presets.
     #[serde(default)]
     pub pbf_formulation: super::PbfFormulation,
+    /// Versioned multiplier norm reduction; absent historical records stay ordered.
+    #[serde(default)]
+    pub multiplier_accumulation: super::MultiplierAccumulation,
     /// Scalar representation used by every numerical value.
     pub scalar_precision: String,
     /// Coordinate and unit convention used by configuration and scenes.
@@ -237,6 +240,9 @@ impl ResolvedConfiguration {
             self.numerical.artificial_pressure_exponent,
         )
         .and_then(|parameters| parameters.with_correction_scale(self.numerical.correction_scale))
+        .map(|parameters| {
+            parameters.with_multiplier_accumulation(self.numerical.multiplier_accumulation)
+        })
         .map_err(ConfigError::Numerical)
     }
 }
@@ -447,6 +453,14 @@ pub(super) fn apply_overrides(
         };
     }
     apply!(scalar_precision);
+    if let Some(policy) = overrides.multiplier_accumulation {
+        model.multiplier_accumulation = policy;
+        if policy == super::MultiplierAccumulation::Ordered {
+            sources.remove("multiplier_accumulation");
+        } else {
+            sources.insert("multiplier_accumulation", source);
+        }
+    }
     if let Some(formulation) = overrides.pbf_formulation {
         model.pbf_formulation = formulation;
         // Historical records omit the empirical default, including provenance.
@@ -490,6 +504,7 @@ pub(super) fn apply_overrides(
 pub(super) fn default_model() -> NumericalModel {
     NumericalModel {
         pbf_formulation: super::PbfFormulation::Empirical,
+        multiplier_accumulation: super::MultiplierAccumulation::Ordered,
         scalar_precision: SCALAR_PRECISION.to_owned(),
         coordinate_system: COORDINATE_SYSTEM.to_owned(),
         timestep_policy: TIMESTEP_POLICY.to_owned(),

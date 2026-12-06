@@ -162,12 +162,18 @@ fn hardware_host_staging_and_snapshot_spare_reuse_without_touching_accepted_stat
             if spare_capacity >= count && count != 0 {
                 assert_eq!(output.particles.as_ptr(), spare_pointer);
             }
-            let current = (
-                gpu.host_positions.as_ptr(),
-                gpu.host_velocities.as_ptr(),
-                gpu.host_positions.capacity(),
-                gpu.host_velocities.capacity(),
-            );
+            let words = 3 * count + if count == 0 { 0 } else { 4 };
+            let staged = gpu
+                .context
+                .inner
+                .final_vectors(
+                    count,
+                    words,
+                    &mut gpu.host_positions,
+                    &mut gpu.host_velocities,
+                )
+                .unwrap();
+            let current = (staged.positions.as_ptr(), staged.velocities.as_ptr());
             if let Some(previous) = staging {
                 assert_eq!(current, previous);
             }

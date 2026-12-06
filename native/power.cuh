@@ -87,18 +87,19 @@ __device__ bool try_power_four(float x, float &result) {
     // The first binary64 square was exact (48 significant bits). Round the
     // exact 96-bit fourth power to the same 53-bit binary64 significand.
     rounded+=remainder>midpoint || (remainder==midpoint && (rounded&1ULL));
-    if (rounded==(1ULL<<53)) { rounded>>=1; ++leading; }
-    int exponent=4*(static_cast<int>(bits>>23)-127)+static_cast<int>(leading)-92;
-    const auto tail=rounded&0x1fffffffULL;
-    unsigned int value=static_cast<unsigned int>(rounded>>29);
-    value+=tail>0x10000000ULL || (tail==0x10000000ULL && (value&1U));
-    if (value==0x1000000U) { value>>=1; ++exponent; }
-    if (exponent< -126 || exponent>127) return false;
-    const auto output=(static_cast<unsigned int>(exponent+127)<<23)|(value&0x7fffffU);
+    constexpr unsigned int binary32_midpoint=1U<<28, guard=1U<<21;
+    const auto tail=static_cast<unsigned int>(rounded)&0x1fffffffU;
+    if (tail>=binary32_midpoint-guard && tail<=binary32_midpoint+guard) return false;
+
+    const int exponent=4*(static_cast<int>(bits>>23)-127)+static_cast<int>(leading)-92;
+    // The significand includes its leading bit. Adding it to the exponent
+    // field carries into the exponent on either rounding overflow. Outside
+    // the normal range the packed word fails the original endpoint bounds.
+    const auto output=(static_cast<unsigned int>(exponent+126)<<23)
+        +static_cast<unsigned int>(rounded>>29)+(tail>binary32_midpoint);
     if (output<=0x00800000U || output>=0x7f7fffffU) return false;
     result=__uint_as_float(output);
-    const auto distance=tail>0x10000000ULL ? tail-0x10000000ULL : 0x10000000ULL-tail;
-    return distance>0x200000ULL;
+    return true;
 }
 
 __device__ float ordered_power(float x,float exponent) {

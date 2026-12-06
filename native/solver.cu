@@ -59,9 +59,20 @@ __device__ Vector spiky_at_distance(Vector displacement, float d, float h, Check
 __device__ Vector spiky(Vector displacement, float h, Checked &c) {
     return spiky_at_distance(displacement,length(displacement,c),h,c);
 }
-__device__ bool active(SolverBuffers b, SolverSettings s, unsigned int i, unsigned int j, Checked &c) {
-    // Callers enumerate the fixed row; only current-distance filtering remains.
-    return separation(b.position[i],b.position[j],c,18) < s.radius;
+__device__ unsigned int row_slot(SolverBuffers b, SolverSettings s, unsigned int identity) {
+    return s.spatial_order ? b.order[s.count+static_cast<std::uint64_t>(identity)] : identity;
+}
+// Discovery still names identities. Repeated numerical passes instead consume
+// pretranslated physical members, avoiding this dependent lookup in hot loops.
+template<class T> struct IdentityView {
+    T *values;
+    const std::uint32_t *inverse;
+    __device__ T &operator[](unsigned int identity) const {
+        return values[inverse ? inverse[identity] : identity];
+    }
+};
+template<class T> __device__ IdentityView<T> identity_view(T *values, SolverBuffers b, SolverSettings s) {
+    return {values,s.spatial_order==2 ? b.order+s.count : nullptr};
 }
 #include "neighbours.cuh"
 #include "spatial_sort.cuh"
@@ -78,6 +89,52 @@ extern "C" __global__ void spatial_sort(SolverBuffers b, SolverSettings s, unsig
 
 extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned int operation) {
     const auto lane=static_cast<std::uint64_t>(blockIdx.x)*blockDim.x+threadIdx.x;
+    if (operation==33 || operation==34) {
+        if (lane>=s.count || b.diagnostic[2]!=ULLONG_MAX) return;
+        const auto id=operation==33 ? (s.grid_cells ? grid_indices(b,s)[lane] : b.cells[lane].index) : b.order[lane];
+        if (id>=s.count) {
+            record_diagnostic(b,0,(lane<<32)|52);
+            return;
+        }
+        if (operation==33) {
+            b.order[lane]=id;
+            b.order[s.count+static_cast<std::uint64_t>(id)]=static_cast<unsigned int>(lane);
+            b.reorder[lane]=b.position[id];
+        } else b.reorder[id]=b.position[lane];
+        return;
+    }
+    if (operation==37) {
+        if (lane>=s.count || b.diagnostic[0]!=ULLONG_MAX || b.diagnostic[2]!=ULLONG_MAX) return;
+        const auto identity=b.order[lane];
+        if (identity>=s.count) {
+            record_diagnostic(b,1,(lane<<32)|52);
+            return;
+        }
+        if (b.errors[identity]) return;
+        const auto start=b.offsets[identity], stop=b.offsets[identity+1];
+        if (start>stop || stop>s.entries) {
+            record_diagnostic(b,1,(static_cast<unsigned long long>(identity)<<32)|52);
+            return;
+        }
+        if (start==stop) {
+            b.order[2*static_cast<std::uint64_t>(s.count)+lane]=0;
+            return;
+        }
+        auto *row=s.neighbour_layout==1 ? b.neighbours+tile_offsets(b,s)[lane/32]+lane%32 : b.neighbours+start;
+        const auto stride=s.neighbour_layout==1 ? 32 : 1;
+        unsigned int lower=0;
+        for (auto k=0ULL;k<stop-start;++k) {
+            const auto member=row[k*stride];
+            if (member>=s.count) {
+                record_diagnostic(b,1,(static_cast<unsigned long long>(identity)<<32)|52);
+                return;
+            }
+            if (member<identity) ++lower;
+            row[k*stride]=b.order[s.count+static_cast<std::uint64_t>(member)];
+        }
+        b.order[2*static_cast<std::uint64_t>(s.count)+lane]=lower;
+        return;
+    }
     if (operation==3) {
         if (lane>=s.padded) return;
         unsigned int i=static_cast<unsigned int>(lane), j=i^s.stride;
@@ -98,13 +155,14 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
         // Block sizes are multiples of a warp. A tail row therefore exits as
         // a whole warp, leaving every lane named by a shuffle participating.
         if (row>=s.count || (b.diagnostic && b.diagnostic[0]!=ULLONG_MAX)) return;
-        const auto owner=static_cast<unsigned int>(row);
+        const auto owner=s.spatial_order ? b.order[row] : static_cast<unsigned int>(row);
         const auto start=b.offsets[owner], stop=b.offsets[owner+1];
         if (b.errors[owner] || start>stop || stop>s.entries) return;
         if (start!=stop) {
             if (s.neighbour_layout==1) {
                 const auto offsets=tile_offsets(b,s);
-                sort_row_cooperatively<32>(b.neighbours+offsets[owner/32]+owner%32,stop-start,threadIdx.x%32);
+                const auto slot=row_slot(b,s,owner);
+                sort_row_cooperatively<32>(b.neighbours+offsets[slot/32]+slot%32,stop-start,threadIdx.x%32);
             } else sort_row_cooperatively(b.neighbours+start,stop-start,threadIdx.x%32);
         }
         return;
@@ -164,7 +222,8 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
                 density=c.scalar(density+self,23);
                 continue;
             }
-            if (j>i && suffix==row.stop) suffix=row.cursor-1;
+            const bool lower=s.spatial_order==2 ? row.cursor<=row.self_position : j<i;
+            if (!lower && suffix==row.stop) suffix=row.cursor-1;
             Checked geometry;
             Vector displacement=geometry.vector(sub(b.position[i],b.position[j]),18);
             float distance=length(displacement,geometry);
@@ -180,7 +239,8 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
                 Vector direction=spiky_at_distance(displacement,distance,s.radius,owner_check);
                 owner=owner_check.vector(add(owner,direction),27);
                 Vector dir=owner_check.vector(mul(neg(direction),reciprocal_value),29);
-                if (j<i) sum=prefix.scalar(sum+prefix.scalar(dot(dir,dir),30),31);
+                if (lower || s.multiplier_accumulation==1)
+                    sum=prefix.scalar(sum+prefix.scalar(dot(dir,dir),30),31);
             }
         }
         if (!staged) b.density[i]=density;
@@ -194,10 +254,15 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
         if (!c.error) c.error=prefix.error;
         sum=c.scalar(sum+c.scalar(dot(owner,owner),30),31);
         Members squared_row(b,s,i);
-        squared_row.cursor=suffix;
+        // The opt-in policy has already accumulated every neighbour norm.
+        // Ordered mode retains its historical self insertion and suffix checks.
+        squared_row.cursor=s.multiplier_accumulation==1 ? squared_row.stop : suffix;
         for (auto j=squared_row.next(s.count);j<s.count;j=squared_row.next(s.count)) {
-            if (active(b,s,i,j,c)) {
-                Vector dir=c.vector(mul(neg(spiky(sub(b.position[i],b.position[j]),s.radius,c)),reciprocal),29);
+            Vector displacement=c.vector(sub(b.position[i],b.position[j]),18);
+            float distance=length(displacement,c);
+            if (distance<s.radius) {
+                Vector direction=spiky_at_distance(displacement,distance,s.radius,c);
+                Vector dir=c.vector(mul(neg(direction),reciprocal),29);
                 sum=c.scalar(sum+c.scalar(dot(dir,dir),30),31);
             }
         }
@@ -212,10 +277,12 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
     } else if (operation==7) {
         Vector sum{0,0,0};
         Members correction_row(b,s,i);
-        for (auto j=correction_row.next(s.count);j<s.count;j=correction_row.next(s.count)) if (active(b,s,i,j,c)) {
-            Vector displacement=sub(b.position[i],b.position[j]);
-            float distance=separation(b.position[i],b.position[j],c,18);
-            Vector direction=spiky(displacement,s.radius,c);
+        for (auto j=correction_row.next(s.count);j<s.count;j=correction_row.next(s.count)) {
+            // Use the same checked distance for support, direction and weight.
+            Vector displacement=c.vector(sub(b.position[i],b.position[j]),18);
+            float distance=length(displacement,c);
+            if (!(distance<s.radius)) continue;
+            Vector direction=spiky_at_distance(displacement,distance,s.radius,c);
             float weight=poly6(distance,s.radius,c), pressure=0;
             if (weight!=0 && s.strength!=0) {
                 float ratio=c.scalar(__fdiv_rn(weight,s.reference_weight),34);
@@ -325,8 +392,11 @@ extern "C" __global__ void solver(SolverBuffers b, SolverSettings s, unsigned in
             b.candidate[i]=c.vector(add(b.velocity[i],delta),70);
         }
     }
-    b.errors[i]=c.error;
+    // Discovery's i already names an identity; only numerical owner lanes use
+    // physical slots. Preserve the original first failing particle in both.
+    const auto identity=s.spatial_order==2 && operation>=5 && operation<=10 ? b.order[i] : i;
+    b.errors[identity]=c.error;
     // Only failing lanes contend. The high word preserves particle precedence;
     // Checked already retained the first failing expression within that lane.
-    if (c.error && b.diagnostic) record_diagnostic(b,pass,(static_cast<unsigned long long>(i)<<32)|c.error);
+    if (c.error && b.diagnostic) record_diagnostic(b,pass,(static_cast<unsigned long long>(identity)<<32)|c.error);
 }

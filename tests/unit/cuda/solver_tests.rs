@@ -168,89 +168,96 @@ fn hardware_diagnostic_selection_preserves_particle_priority_and_clears_old_fail
 #[test]
 #[ignore = "requires an explicitly selected CUDA hardware test run"]
 fn hardware_groups_preserve_stage_priority_and_skip_dependent_writes() {
-    let config = crate::config::resolve_effective_configuration(None, None, None).unwrap();
-    for threads in [32, 64, 128, 256] {
-        let mut gpu = CudaSolver::new(0, threads).unwrap();
-        for count in [2, 31, 32, 33, 257, 1025] {
-            for failure in 0..4 {
-                let mut s = settings(&config, count, 0).unwrap();
-                let particles: Vec<_> = (0..count)
-                    .map(|i| Particle {
-                        identity: i as u64,
-                        position_m: Vec3::ZERO,
-                        velocity_m_s: Vec3::ZERO,
-                    })
-                    .collect();
-                gpu.prepare(s, &particles, &[]).unwrap();
-                let mut positions = vec![[0.0_f32; 3]; count];
-                let mut offsets = vec![0_u64; count + 1];
-                let mut indices = Vec::new();
-                match failure {
-                    0 => {
-                        // Only the last row contains a distant pair. Its squared
-                        // length overflows in the first pass, while rest_density
-                        // would make the NEXT pass fail at particle zero.
-                        positions[count - 1][0] = f32::MAX;
-                        offsets[count] = 1;
-                        indices.push(0_u32);
-                        s.rest_density = 0.0;
-                    }
-                    1 => s.rest_density = 0.0,
-                    _ => {
-                        for i in 0..count {
-                            offsets[i + 1] = (i + 1) as u64;
-                            indices.push(((i + 1) % count) as u32);
+    for policy in [
+        crate::config::MultiplierAccumulation::Ordered,
+        crate::config::MultiplierAccumulation::NeighboursThenOwnerV1,
+    ] {
+        let mut config = crate::config::resolve_effective_configuration(None, None, None).unwrap();
+        config.numerical.multiplier_accumulation = policy;
+        for threads in [32, 64, 128, 256] {
+            let mut gpu = CudaSolver::new(0, threads).unwrap();
+            for count in [2, 31, 32, 33, 257, 1025] {
+                for failure in 0..4 {
+                    let mut s = settings(&config, count, 0).unwrap();
+                    let particles: Vec<_> = (0..count)
+                        .map(|i| Particle {
+                            identity: i as u64,
+                            position_m: Vec3::ZERO,
+                            velocity_m_s: Vec3::ZERO,
+                        })
+                        .collect();
+                    gpu.prepare(s, &particles, &[]).unwrap();
+                    let mut positions = vec![[0.0_f32; 3]; count];
+                    let mut offsets = vec![0_u64; count + 1];
+                    let mut indices = Vec::new();
+                    match failure {
+                        0 => {
+                            // Only the last row contains a distant pair. Its squared
+                            // length overflows in the first pass, while rest_density
+                            // would make the NEXT pass fail at particle zero.
+                            positions[count - 1][0] = f32::MAX;
+                            offsets[count] = 1;
+                            indices.push(0_u32);
+                            s.rest_density = 0.0;
                         }
-                        if failure == 2 {
-                            s.reference_weight = 0.0;
-                        } else {
-                            s.mass = f32::MAX;
+                        1 => s.rest_density = 0.0,
+                        _ => {
+                            for i in 0..count {
+                                offsets[i + 1] = (i + 1) as u64;
+                                indices.push(((i + 1) % count) as u32);
+                            }
+                            if failure == 2 {
+                                s.reference_weight = 0.0;
+                            } else {
+                                s.mass = f32::MAX;
+                            }
                         }
                     }
+                    s.entries = indices.len() as u64;
+                    gpu.context.inner.reserve(11, indices.len() * 4).unwrap();
+                    gpu.context.inner.upload(11, &indices).unwrap();
+                    gpu.context.inner.upload(13, &offsets).unwrap();
+                    gpu.context.inner.upload(2, &positions).unwrap();
+                    gpu.context.inner.upload(4, &vec![99.0_f32; count]).unwrap();
+                    let untouched = vec![[77.0_f32, 78.0, 79.0]; count];
+                    gpu.context.inner.upload(7, &untouched).unwrap();
+                    let record = gpu.context.inner.checked_group(s, 5, threads).unwrap();
+                    let expected = match failure {
+                        0 => ((count as u64 - 1) << 32) | 2,
+                        1 => 24,
+                        2 => 34,
+                        _ => 43,
+                    };
+                    assert_eq!(
+                        record, expected,
+                        "count {count}, block {threads}, pass {failure}"
+                    );
+                    if failure <= 1 {
+                        let correction: Vec<[f32; 3]> =
+                            gpu.context.inner.download(7, count).unwrap();
+                        assert_eq!(correction, untouched);
+                    }
+                    if failure == 0 {
+                        let density: Vec<f32> = gpu.context.inner.download(4, count).unwrap();
+                        assert_eq!(density, vec![99.0_f32; count]);
+                    }
+                    // Reset and reuse the same resource with an independently simple
+                    // no-neighbour case. No failed slot may leak into this attempt.
+                    let clean = settings(&config, count, 0).unwrap();
+                    gpu.prepare(clean, &particles, &[]).unwrap();
+                    gpu.context
+                        .inner
+                        .upload(2, &vec![[0.0_f32; 3]; count])
+                        .unwrap();
+                    gpu.context
+                        .inner
+                        .upload(13, &vec![0_u64; count + 1])
+                        .unwrap();
+                    assert_eq!(
+                        gpu.context.inner.checked_group(clean, 5, threads).unwrap(),
+                        u64::MAX
+                    );
                 }
-                s.entries = indices.len() as u64;
-                gpu.context.inner.reserve(11, indices.len() * 4).unwrap();
-                gpu.context.inner.upload(11, &indices).unwrap();
-                gpu.context.inner.upload(13, &offsets).unwrap();
-                gpu.context.inner.upload(2, &positions).unwrap();
-                gpu.context.inner.upload(4, &vec![99.0_f32; count]).unwrap();
-                let untouched = vec![[77.0_f32, 78.0, 79.0]; count];
-                gpu.context.inner.upload(7, &untouched).unwrap();
-                let record = gpu.context.inner.checked_group(s, 5, threads).unwrap();
-                let expected = match failure {
-                    0 => ((count as u64 - 1) << 32) | 2,
-                    1 => 24,
-                    2 => 34,
-                    _ => 43,
-                };
-                assert_eq!(
-                    record, expected,
-                    "count {count}, block {threads}, pass {failure}"
-                );
-                if failure <= 1 {
-                    let correction: Vec<[f32; 3]> = gpu.context.inner.download(7, count).unwrap();
-                    assert_eq!(correction, untouched);
-                }
-                if failure == 0 {
-                    let density: Vec<f32> = gpu.context.inner.download(4, count).unwrap();
-                    assert_eq!(density, vec![99.0_f32; count]);
-                }
-                // Reset and reuse the same resource with an independently simple
-                // no-neighbour case. No failed slot may leak into this attempt.
-                let clean = settings(&config, count, 0).unwrap();
-                gpu.prepare(clean, &particles, &[]).unwrap();
-                gpu.context
-                    .inner
-                    .upload(2, &vec![[0.0_f32; 3]; count])
-                    .unwrap();
-                gpu.context
-                    .inner
-                    .upload(13, &vec![0_u64; count + 1])
-                    .unwrap();
-                assert_eq!(
-                    gpu.context.inner.checked_group(clean, 5, threads).unwrap(),
-                    u64::MAX
-                );
             }
         }
     }
@@ -1220,4 +1227,83 @@ fn counts_are_limited_by_index_padding_and_bytes_rather_than_one_million() {
     let mut s = settings(&config, 1, 0).unwrap();
     s.entries = u64::MAX;
     assert_eq!(storage_sizes(s), Err(CudaError::Capacity));
+}
+
+#[test]
+#[ignore = "requires an explicitly selected CUDA hardware test run"]
+fn hardware_neighbour_then_owner_matches_independent_cpu_and_rechecks_support() {
+    let overlay = crate::config::parse_configuration_overlay(
+        "[numerical]\nmultiplier_accumulation=\"neighbours_then_owner_v1\"",
+    )
+    .unwrap();
+    let config =
+        crate::config::resolve_effective_configuration(None, None, Some(&overlay)).unwrap();
+    for threads in [32, 64, 128, 256] {
+        let mut gpu = CudaSolver::new(0, threads).unwrap();
+        for count in [0, 1, 3, 31, 32, 33, 129] {
+            let initial: Vec<_> = (0..count)
+                .map(|i| {
+                    Vec3::new(
+                        (i % 7) as f32 * 0.021,
+                        ((i / 7) % 5) as f32 * 0.019,
+                        (i / 35) as f32 * 0.017,
+                    )
+                })
+                .collect();
+            let rows =
+                crate::neighbours::brute_force(&initial, config.derived.support_radius_m).unwrap();
+            let particles: Vec<_> = initial
+                .iter()
+                .enumerate()
+                .map(|(i, &position_m)| Particle {
+                    identity: i as u64,
+                    position_m,
+                    velocity_m_s: Vec3::ZERO,
+                })
+                .collect();
+            let mut s = settings(&config, count, 0).unwrap();
+            gpu.prepare(s, &particles, &[]).unwrap();
+            gpu.context
+                .inner
+                .upload(2, &initial.iter().copied().map(array).collect::<Vec<_>>())
+                .unwrap();
+            gpu.discover(&mut s, &initial).unwrap();
+            for displaced in [false, true, false] {
+                let current: Vec<_> = initial
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| {
+                        if displaced && i % 3 == 1 {
+                            p + Vec3::new(1.0, 0.0, 0.0)
+                        } else {
+                            p
+                        }
+                    })
+                    .collect();
+                let expected = crate::fluid::compute_jacobi_stage(
+                    &current,
+                    &rows,
+                    config.pbf_parameters().unwrap(),
+                )
+                .unwrap();
+                gpu.context
+                    .inner
+                    .upload(2, &current.into_iter().map(array).collect::<Vec<_>>())
+                    .unwrap();
+                gpu.operation(s, 6).unwrap();
+                for (slot, values) in [
+                    (4, expected.normalised_densities),
+                    (5, expected.constraints),
+                    (6, expected.multipliers),
+                ] {
+                    let actual: Vec<f32> = gpu.context.inner.download(slot, count).unwrap();
+                    assert_eq!(
+                        actual.into_iter().map(f32::to_bits).collect::<Vec<_>>(),
+                        values.into_iter().map(f32::to_bits).collect::<Vec<_>>(),
+                        "count {count}, block {threads}, displaced {displaced}, slot {slot}"
+                    );
+                }
+            }
+        }
+    }
 }

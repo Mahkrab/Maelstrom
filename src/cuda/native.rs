@@ -81,6 +81,12 @@ unsafe extern "C" {
         action: u32,
         offset: usize,
     ) -> Status;
+    fn maelstrom_cuda_final_vectors(
+        handle: *mut c_void,
+        positions: usize,
+        velocities: usize,
+        out: *mut *const c_void,
+    ) -> Status;
     fn maelstrom_cuda_solver(
         handle: *mut c_void,
         settings: Settings,
@@ -142,7 +148,67 @@ const _: () = {
     assert!(std::mem::offset_of!(NativeInfo, driver_version) == 144);
 };
 
+pub(super) struct FinalVectors<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub velocities: &'a [u32],
+}
+
 impl Context {
+    pub(super) fn final_vectors<'a>(
+        &'a mut self,
+        count: usize,
+        words: usize,
+        host_positions: &'a mut Vec<[f32; 3]>,
+        host_velocities: &'a mut Vec<u32>,
+    ) -> Result<FinalVectors<'a>, CudaError> {
+        if count == 0 {
+            return Ok(FinalVectors {
+                positions: &[],
+                velocities: &[],
+            });
+        }
+        let position_bytes = count
+            .checked_mul(size_of::<[f32; 3]>())
+            .ok_or(CudaError::Capacity)?;
+        let velocity_bytes = words
+            .checked_mul(size_of::<u32>())
+            .ok_or(CudaError::Capacity)?;
+        let handle = self.handle.ok_or(CudaError::Poisoned)?;
+        let mut staging = std::ptr::null();
+        // SAFETY: The native handle owns the pinned allocation. It validates
+        // both amounts and waits for both stream copies before exposing it.
+        // The slices borrow the unique context, excluding reuse and teardown.
+        unsafe {
+            maelstrom_cuda_final_vectors(
+                handle.as_ptr(),
+                position_bytes,
+                velocity_bytes,
+                &mut staging,
+            )
+        }
+        .result()?;
+        if staging.is_null() {
+            self.download_into(2, count, host_positions)?;
+            self.download_into(3, words, host_velocities)?;
+            return Ok(FinalVectors {
+                positions: host_positions,
+                velocities: host_velocities,
+            });
+        }
+        // SAFETY: CUDA host allocations are aligned. The adjacent velocity
+        // block starts on a four-byte boundary. Both layouts admit every bit
+        // pattern, and the checked copy sizes initialise every byte borrowed.
+        unsafe {
+            Ok(FinalVectors {
+                positions: std::slice::from_raw_parts(staging.cast(), count),
+                velocities: std::slice::from_raw_parts(
+                    staging.byte_add(position_bytes).cast(),
+                    words,
+                ),
+            })
+        }
+    }
+
     pub(super) fn accept(&mut self) -> Result<(), CudaError> {
         let handle = self.handle.ok_or(CudaError::Poisoned)?;
         // SAFETY: This unique thread-local handle has no outstanding work or

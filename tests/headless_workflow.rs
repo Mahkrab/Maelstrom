@@ -52,6 +52,25 @@ fn request(steps: u64, checkpoints: &[u64]) -> RunRequest {
 }
 
 #[test]
+fn neighbour_then_owner_record_replays_its_policy_and_exact_trajectory() {
+    let input = scene(
+        "[numerical]\nrefine_timestep=4\nmultiplier_accumulation=\"neighbours_then_owner_v1\"",
+        vec![particle(3, 0.0), particle(7, 0.04), particle(11, 0.09)],
+        vec![],
+    );
+    let original = run(&input, request(12, &[0, 12]));
+    assert!(original.status().is_complete());
+    let json = original.to_json().unwrap();
+    let (restored, request) = replay_inputs(&json).unwrap();
+    assert_eq!(
+        restored.configuration.numerical.multiplier_accumulation,
+        maelstrom::config::MultiplierAccumulation::NeighboursThenOwnerV1
+    );
+    let repeated = run(&restored, request);
+    assert_eq!(repeated.to_json().unwrap(), json);
+}
+
+#[test]
 fn accepted_step_observers_preserve_results_and_never_observe_failed_attempts() {
     let input = scene("", vec![particle(0, 0.0)], vec![]);
     let expected = run(&input, request(3, &[0, 1, 3]));

@@ -18,6 +18,7 @@ mod resolved;
 mod serialisation;
 mod validation;
 
+pub use crate::fluid::MultiplierAccumulation;
 pub use document::{
     ConfigurationDocument, ConfigurationOverlay, DerivedAssertions, NumericalOverrides,
     load_configuration, parse_configuration, parse_configuration_overlay,

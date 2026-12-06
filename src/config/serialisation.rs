@@ -9,6 +9,7 @@ impl Serialize for NumericalModel {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let correction = self.correction_scale != 1.0;
         let paper = self.pbf_formulation == super::PbfFormulation::Paper2013;
+        let reordered = self.multiplier_accumulation != super::MultiplierAccumulation::Ordered;
         let smoothing = self.xsph_viscosity_enabled
             || self.xsph_viscosity_coefficient.to_bits()
                 != DEFAULT_XSPH_VISCOSITY_COEFFICIENT.to_bits();
@@ -18,6 +19,7 @@ impl Serialize for NumericalModel {
         let mut record = serializer.serialize_struct(
             "NumericalModel",
             24 + usize::from(paper)
+                + usize::from(reordered)
                 + usize::from(correction)
                 + usize::from(smoothing)
                 + usize::from(confinement),
@@ -28,6 +30,9 @@ impl Serialize for NumericalModel {
             };
         }
         field!(scalar_precision);
+        if reordered {
+            field!(multiplier_accumulation);
+        }
         if paper {
             field!(pbf_formulation);
         }

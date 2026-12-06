@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
-    if !(4..=5).contains(&args.len()) {
+    if !(4..=6).contains(&args.len()) {
         return Err(
-            "usage: compact_grid_step_bench PARTICLES normal|dense|sparse STEPS [WARMUP_STEPS]"
+            "usage: compact_grid_step_bench PARTICLES normal|dense|sparse STEPS [WARMUP_STEPS] [MULTIPLIER_POLICY]"
                 .into(),
         );
     }
@@ -29,7 +29,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("unknown distribution".into()),
     };
     let steps = args[3].parse::<usize>()?;
-    let overlay = parse_configuration_overlay("[numerical]\nrefine_timestep=4")?;
+    let mut overlay = parse_configuration_overlay("[numerical]\nrefine_timestep=4")?;
+    if let Some(policy) = args.get(5) {
+        overlay.numerical.multiplier_accumulation = Some(serde_json::from_value(
+            serde_json::Value::String(policy.clone()),
+        )?);
+    }
     let config = resolve_effective_configuration(None, None, Some(&overlay))?;
     let side = (count as f64).cbrt().ceil() as usize;
     let particles: Vec<_> = (0..count)
@@ -118,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "accepted_state_sha256": digest, "diagnostics_sha256": diagnostics_digest, "solver_iterations": config.numerical.solver_iterations,
             "timestep_s": config.numerical.fixed_timestep_s, "support_radius_m": config.derived.support_radius_m,
             "source_sha256": env!("MAELSTROM_EXPORT_SOURCE"),
+            "multiplier_accumulation": config.numerical.multiplier_accumulation,
         })
     );
     Ok(())

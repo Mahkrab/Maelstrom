@@ -57,6 +57,80 @@ pub struct DrawScene<'a> {
     pub height: u32,
 }
 
+#[derive(Default)]
+struct VertexUpload {
+    buffer: Option<wgpu::Buffer>,
+    bytes: Vec<u8>,
+}
+
+impl VertexUpload {
+    fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        values: &[f32],
+    ) -> Result<&wgpu::Buffer, RenderError> {
+        let values = if values.is_empty() {
+            &[0.0; 3][..]
+        } else {
+            values
+        };
+        let size = values
+            .len()
+            .checked_mul(size_of::<f32>())
+            .ok_or_else(|| RenderError("graphics buffer overflow".into()))?;
+        let limit = device.limits().max_buffer_size;
+        if size as u64 > limit {
+            return Err(RenderError("geometry exceeds graphics buffer limit".into()));
+        }
+        let changed = self.bytes.len() != size
+            || self
+                .bytes
+                .chunks_exact(4)
+                .zip(values)
+                .any(|(bytes, value)| bytes != value.to_ne_bytes());
+        if changed {
+            self.bytes
+                .try_reserve(size.saturating_sub(self.bytes.len()))
+                .map_err(|e| RenderError(format!("graphics upload allocation: {e}")))?;
+            self.bytes.clear();
+            for value in values {
+                self.bytes.extend_from_slice(&value.to_ne_bytes());
+            }
+        }
+        let grow = self
+            .buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < size as u64);
+        if grow {
+            let capacity = (size as u64)
+                .checked_next_power_of_two()
+                .unwrap_or(limit)
+                .min(limit);
+            self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let buffer = self.buffer.as_ref().expect("vertex buffer was allocated");
+        if changed || grow {
+            queue.write_buffer(buffer, 0, &self.bytes);
+        }
+        Ok(buffer)
+    }
+}
+
+#[derive(Default)]
+struct FrameUploads {
+    uniform: Vec<u8>,
+    centres: VertexUpload,
+    lines: VertexUpload,
+    overlay: VertexUpload,
+}
+
 /// Optional graphics resources, with no solver or CUDA context ownership.
 pub struct Graphics {
     /// Logical graphics device for caller-owned surface/offscreen resources.
@@ -76,6 +150,7 @@ pub struct Graphics {
     overlay: wgpu::RenderPipeline,
     meshes: [ParticleMesh; 3],
     quad: ParticleMesh,
+    uploads: Mutex<FrameUploads>,
     failure: Arc<Mutex<Option<String>>>,
 }
 impl Graphics {
@@ -334,6 +409,7 @@ impl Graphics {
             overlay,
             meshes,
             quad,
+            uploads: Mutex::new(FrameUploads::default()),
             failure,
         })
     }
@@ -455,7 +531,14 @@ impl Graphics {
             uniform.extend(endpoint);
             uniform.push(0.0);
         }
-        self.queue.write_buffer(&self.uniform, 0, &bytes(&uniform));
+        // Keep writes and their consuming submission ordered even if callers
+        // share this Graphics instance. The queue orders reuse across draws.
+        let mut uploads = self.uploads.lock().unwrap_or_else(|e| e.into_inner());
+        let uniform = bytes(&uniform);
+        if uploads.uniform != uniform {
+            self.queue.write_buffer(&self.uniform, 0, &uniform);
+            uploads.uniform = uniform;
+        }
         if scene
             .particles
             .windows(2)
@@ -528,33 +611,20 @@ impl Graphics {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        let make_buffer = |label, data: &[f32]| -> Result<wgpu::Buffer, RenderError> {
-            let data = if data.is_empty() { &[0.0; 3][..] } else { data };
-            let size = data
-                .len()
-                .checked_mul(4)
-                .ok_or_else(|| RenderError("graphics buffer overflow".into()))?;
-            if size as u64 > self.device.limits().max_buffer_size {
-                return Err(RenderError("geometry exceeds graphics buffer limit".into()));
-            }
-            let mut encoded = crate::storage::vector(size)
-                .map_err(|e| RenderError(format!("graphics upload allocation: {e}")))?;
-            for value in data {
-                encoded.extend_from_slice(&value.to_ne_bytes());
-            }
-            Ok(self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents: &encoded,
-                    usage: wgpu::BufferUsages::VERTEX,
-                }))
-        };
         let prepare_s = start.elapsed().as_secs_f64();
         let upload_start = Instant::now();
-        let centres_buffer = make_buffer("accepted centres", &centres)?;
-        let line_buffer = make_buffer("plane outlines", &lines)?;
-        let overlay_buffer = make_buffer("overlay", overlay)?;
+        let FrameUploads {
+            centres: centre_upload,
+            lines: line_upload,
+            overlay: overlay_upload,
+            ..
+        } = &mut *uploads;
+        let centres_buffer =
+            centre_upload.update(&self.device, &self.queue, "accepted centres", &centres)?;
+        let line_buffer =
+            line_upload.update(&self.device, &self.queue, "plane outlines", &lines)?;
+        let overlay_buffer =
+            overlay_upload.update(&self.device, &self.queue, "overlay", overlay)?;
         let upload_s = upload_start.elapsed().as_secs_f64();
         let submit_start = Instant::now();
         let mut encoder = self.device.create_command_encoder(&Default::default());

@@ -17,6 +17,10 @@ struct Observed {
     int frees = 0;
     int completions = 0;
     int downloads = 0;
+    int async_downloads = 0;
+    int fail_async_download = 0;
+    struct Readback { void *host; CUdeviceptr device; std::size_t bytes; };
+    std::vector<Readback> queued_readbacks;
     int uploads = 0;
     bool work_pending = false;
     bool record_solver = false;
@@ -73,9 +77,9 @@ static void fake_driver(Driver &d) {
         *buffer=observed.next;observed.next+=bytes+4096; observed.memory[*buffer].resize(bytes); return CUDA_SUCCESS;
     };
     d.cuMemAllocHost_fn = [](void **pointer,std::size_t bytes) {
-        assert(bytes==diagnostic_records_bytes);
+        assert(bytes);
         if (observed.fail_host_allocation) return CUDA_ERROR_OUT_OF_MEMORY;
-        auto memory=std::make_unique<std::uint64_t[]>(diagnostic_record_count);
+        auto memory=std::make_unique<std::uint64_t[]>((bytes+7)/8);
         *pointer=memory.get();observed.host_memory.emplace(*pointer,std::move(memory));
         ++observed.pinned_allocations;return CUDA_SUCCESS;
     };
@@ -168,8 +172,21 @@ static void fake_driver(Driver &d) {
             if (observed.host_memory.count(host))
                 std::memcpy(host,memory.data(),diagnostic_records_bytes);
         }
-        if (observed.fail!=10) observed.work_pending=false;
+        if (observed.fail!=10) {
+            for (const auto &copy:observed.queued_readbacks)
+                std::memcpy(copy.host,observed.memory.at(copy.device).data(),copy.bytes);
+            observed.queued_readbacks.clear();
+            observed.work_pending=false;
+        }
         return fault(10);
+    };
+    d.cuMemcpyDtoHAsync_fn = [](void *host, CUdeviceptr device, std::size_t bytes, CUstream stream) {
+        assert(stream==reinterpret_cast<CUstream>(1));
+        if (++observed.async_downloads==observed.fail_async_download) return CUDA_ERROR_UNKNOWN;
+        assert(bytes<=observed.memory.at(device).size());
+        observed.queued_readbacks.push_back({host,device,bytes});
+        observed.work_pending=true;
+        return CUDA_SUCCESS;
     };
     d.cuMemcpyDtoH_fn = [](void *data, CUdeviceptr pointer, std::size_t bytes) {
         assert(!observed.work_pending);++observed.downloads;
@@ -724,7 +741,88 @@ static void mapped_observation_lifetimes() {
     }
 }
 
+static void spatial_layout_ownership() {
+    for (int failure : {0,9,10}) {
+        observed={};Resource r;ready(r);
+        SolverSettings s{};s.count=5;s.padded=8;s.radius=1;s.width=1;s.spatial_order=2;
+        for (unsigned int slot=0;slot<16;++slot)
+            assert(maelstrom_cuda_storage(&r,slot,nullptr,512,0).code==0);
+        assert(maelstrom_cuda_begin_attempt(&r).code==0);
+        const auto accepted=r.slots[0],working=r.slots[2],scratch=r.slots[14];
+        std::uint64_t result=0;
+        assert(maelstrom_cuda_checked_solver(&r,s,34,128,&result).stage==7);
+        assert(maelstrom_cuda_checked_group(&r,s,5,128,&result).stage==7);
+        auto malformed=s;malformed.multiplier_accumulation=2;
+        assert(maelstrom_cuda_checked_solver(&r,malformed,33,128,&result).stage==7);
+        malformed=s;malformed.spatial_order=3;
+        assert(maelstrom_cuda_checked_solver(&r,malformed,33,128,&result).stage==7);
+        observed.fail=failure;
+        const auto status=maelstrom_cuda_checked_solver(&r,s,33,128,&result);
+        assert(r.slots[0]==accepted);
+        if (failure) {
+            assert(status.stage==failure && r.poisoned);
+            assert(r.slots[2]==working && r.slots[14]==scratch);
+            assert(!r.spatial_active);
+            continue;
+        }
+        assert(status.code==0 && result==UINT64_MAX && r.spatial_active && r.spatial_ready);
+        assert(r.slots[2]==scratch && r.slots[14]==working);
+        assert(maelstrom_cuda_checked_solver(&r,s,24,128,&result).stage==7);
+        assert(maelstrom_cuda_accept(&r).stage==7);
+        assert(maelstrom_cuda_checked_solver(&r,s,33,128,&result).stage==7);
+        assert(maelstrom_cuda_checked_solver(&r,s,34,128,&result).code==0);
+        assert(!r.spatial_active && r.spatial_ready);
+        assert(r.slots[2]==working && r.slots[14]==scratch && r.slots[0]==accepted);
+        assert(maelstrom_cuda_accept(&r).code==0 && r.slots[0]==working);
+        assert(maelstrom_cuda_begin_attempt(&r).code==0);
+        assert(!r.spatial_ready && !r.spatial_active);
+    }
+}
+
+static void pinned_final_readback() {
+    for (int failure : {0,1,2,10,7}) {
+        observed={};
+        {
+            Resource r;ready(r);
+            Vector position{1,2,3}, velocity{4,5,6};
+            assert(!maelstrom_cuda_storage(&r,2,nullptr,sizeof(position),0).code);
+            assert(!maelstrom_cuda_storage(&r,3,nullptr,sizeof(velocity),0).code);
+            assert(!maelstrom_cuda_storage(&r,2,&position,sizeof(position),1).code);
+            assert(!maelstrom_cuda_storage(&r,3,&velocity,sizeof(velocity),1).code);
+            const void *output=nullptr;
+            observed.fail_host_allocation=failure==7;
+            observed.fail_async_download=failure==1 || failure==2 ? failure : 0;
+            observed.fail=failure==10 ? 10 : 0;
+            const auto result=maelstrom_cuda_final_vectors(&r,sizeof(position),sizeof(velocity),&output);
+            if (failure==7) {
+                assert(!result.code && !output && !r.poisoned && !observed.async_downloads);
+                observed.fail_host_allocation=false;
+                assert(!maelstrom_cuda_final_vectors(&r,sizeof(position),sizeof(velocity),&output).code);
+                assert(!output && observed.pinned_allocations==1);
+            } else if (failure) {
+                assert(result.stage==(failure==10 ? 10 : 11) && !output && r.poisoned);
+                assert(observed.completions==1 && r.pending==(failure==10));
+            } else {
+                assert(!result.code && output && observed.async_downloads==2 && observed.completions==1);
+                Vector downloaded[2];
+                std::memcpy(downloaded,output,sizeof(downloaded));
+                assert(downloaded[0].x==1 && downloaded[0].z==3);
+                assert(downloaded[1].x==4 && downloaded[1].z==6);
+                const auto first=output;
+                assert(!maelstrom_cuda_final_vectors(&r,sizeof(position),sizeof(velocity),&output).code);
+                assert(output==first && observed.async_downloads==4 && observed.completions==2);
+                assert(observed.pinned_allocations==2);
+                assert(maelstrom_cuda_final_vectors(&r,sizeof(position)+4,sizeof(velocity),&output).stage==7);
+                assert(!output && observed.async_downloads==4);
+            }
+        }
+        assert(observed.pinned_releases==observed.pinned_allocations);
+    }
+}
+
 int main() {
+    pinned_final_readback();
+    spatial_layout_ownership();
     mapped_observation_lifetimes();
     compact_observation_failures();
     submission_boundaries();
@@ -810,7 +908,7 @@ int main() {
             const auto allocations=observed.memory.size();
             assert(maelstrom_cuda_storage(&r,0,nullptr,12,0).code==0);
             assert(observed.memory.size()==allocations);
-            assert(maelstrom_cuda_storage(&r,14,nullptr,0,0).code!=0);
+            assert(maelstrom_cuda_storage(&r,16,nullptr,0,0).code!=0);
             assert(maelstrom_cuda_solver(&r,settings,0,33).code!=0);
             assert(maelstrom_cuda_solver(&r,settings,4,128).code!=0); // missing cell width
             auto oversized=settings;oversized.entries=std::numeric_limits<std::uint64_t>::max();

@@ -145,7 +145,7 @@ pub struct Observation {
 pub struct WorkerTimings {
     /// Complete successful step calls, including CUDA dispatch and waits.
     pub solver_s: f64,
-    /// Copies of accepted snapshots, outside the solver call.
+    /// Acquisition of the accepted snapshot for publication, outside the solver call.
     pub snapshot_s: f64,
 }
 
@@ -167,12 +167,13 @@ struct SharedRun {
 }
 
 impl SharedRun {
-    fn update(&self, change: impl FnOnce(&mut Observation)) {
+    fn update<T>(&self, change: impl FnOnce(&mut Observation) -> T) -> T {
         // A panic must still permit retention and teardown. No solver storage is
         // protected by this lock, and publication never calls presentation code.
         let mut observation = self.observation.lock().unwrap_or_else(|e| e.into_inner());
-        change(&mut observation);
+        let result = change(&mut observation);
         self.changed.notify_all();
+        result
     }
 }
 

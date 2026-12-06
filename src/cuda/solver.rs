@@ -44,13 +44,23 @@ pub(super) struct Settings {
     grid_dims: [u32; 3],
     grid_cells: u32,
     tile_base: u64,
+    spatial_order: u32,
+    multiplier_accumulation: u32,
 }
 const _: () = {
-    assert!(size_of::<Settings>() == 152 && align_of::<Settings>() == 8);
+    assert!(size_of::<Settings>() == 160 && align_of::<Settings>() == 8);
     assert!(std::mem::offset_of!(Settings, width) == 64);
     assert!(std::mem::offset_of!(Settings, grid_min) == 104);
     assert!(std::mem::offset_of!(Settings, tile_base) == 144);
+    assert!(std::mem::offset_of!(Settings, multiplier_accumulation) == 156);
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParticleLayout {
+    Identity,
+    Spatial,
+    Auto,
+}
 
 #[derive(Debug)]
 pub(crate) struct CudaSolver {
@@ -60,6 +70,7 @@ pub(crate) struct CudaSolver {
     index_capacity: usize,
     resident: bool,
     force_sorted: bool,
+    spatial_layout: ParticleLayout,
     host_positions: Vec<[f32; 3]>,
     host_velocities: Vec<u32>,
     host_particles: Vec<Particle>,
@@ -107,6 +118,10 @@ fn settings(
         )?,
         exponent: parameters.artificial_pressure().exponent(),
         correction_scale: model.correction_scale,
+        multiplier_accumulation: u32::from(
+            model.multiplier_accumulation
+                == crate::config::MultiplierAccumulation::NeighboursThenOwnerV1,
+        ),
         mass: derived.particle_mass_kg,
         xsph: if model.xsph_viscosity_enabled {
             model.xsph_viscosity_coefficient
@@ -183,7 +198,7 @@ fn max_index_bytes(s: Settings) -> Result<usize, CudaError> {
         .ok_or(CudaError::Capacity)
 }
 
-fn storage_sizes(s: Settings) -> Result<[usize; 14], CudaError> {
+fn storage_sizes(s: Settings) -> Result<[usize; 16], CudaError> {
     let n = u128::from(s.count);
     let velocity = if n == 0 { 0 } else { n * 12 + 16 };
     let sizes = [
@@ -207,8 +222,10 @@ fn storage_sizes(s: Settings) -> Result<[usize; 14], CudaError> {
         u128::from(s.entries) * 4,
         n * 4,
         (n + 1) * 8,
+        if s.spatial_order != 0 { n * 12 } else { 0 },
+        if s.spatial_order != 0 { n * 12 } else { 0 },
     ];
-    let mut output = [0; 14];
+    let mut output = [0; 16];
     for (out, size) in output.iter_mut().zip(sizes) {
         *out = usize::try_from(size)
             .ok()
@@ -282,6 +299,11 @@ impl CudaSolver {
             host_particles: Vec::new(),
             force_sorted: std::env::var_os("MAELSTROM_CUDA_SPATIAL_INDEX").as_deref()
                 == Some(std::ffi::OsStr::new("sort")),
+            spatial_layout: match std::env::var("MAELSTROM_CUDA_PARTICLE_LAYOUT").as_deref() {
+                Ok("identity") => ParticleLayout::Identity,
+                Ok("spatial") => ParticleLayout::Spatial,
+                _ => ParticleLayout::Auto,
+            },
         })
     }
 
@@ -413,6 +435,11 @@ impl CudaSolver {
                 self.context.inner.launch(*s, 13, self.threads)?;
             }
         }
+        if s.spatial_order != 0 {
+            // The completed index supplies a permutation; its inverse keeps
+            // every numerical sum and diagnostic in stable identity order.
+            self.operation(*s, 33)?;
+        }
         let record = self.context.inner.prefix(*s, self.threads, true)?;
         diagnostic_error(record, s.count)?;
         s.entries = if s.neighbour_layout == 1 {
@@ -511,6 +538,24 @@ impl CudaSolver {
         // inputs amortise tiled construction across repeated numerical passes.
         s.neighbour_layout = u32::from(particles.len() >= 32_000);
         self.select_grid(&mut s, lower, upper);
+        s.spatial_order = if !particles.is_empty()
+            && (self.spatial_layout == ParticleLayout::Spatial
+                || (self.spatial_layout == ParticleLayout::Auto
+                    && s.grid_cells != 0
+                    && particles.len() >= 32_000))
+        {
+            // Reuse the existing tiled-row size boundary. Sparse domains and
+            // smaller inputs avoid permutation work; the explicit selector can
+            // exercise either layout independently of this automatic policy.
+            2
+        } else {
+            0
+        };
+        if s.spatial_order != 0 {
+            let sizes = storage_sizes(s)?;
+            self.context.inner.reserve(14, sizes[14])?;
+            self.context.inner.reserve(15, sizes[15])?;
+        }
         self.discover_with_width(&mut s)?;
         check_cancellation(cancelled)?;
         clock.mark(Stage::NeighbourSearch);
@@ -521,6 +566,12 @@ impl CudaSolver {
             self.group(s, 9)?;
             check_cancellation(cancelled)?;
             clock.mark(Stage::Projection);
+        }
+        if s.spatial_order == 2 {
+            self.operation(s, 34)?;
+            // Velocity reconstruction/effects and final readback retain the
+            // existing identity-vector path; membership still uses spatial tiles.
+            s.spatial_order = 1;
         }
         self.operation(s, 24)?;
         if s.vorticity != 0.0 {
@@ -537,9 +588,6 @@ impl CudaSolver {
             check_cancellation(cancelled)?;
             self.operation(s, 15)?;
         }
-        self.context
-            .inner
-            .download_into(2, particles.len(), &mut self.host_positions)?;
         // The trailer is initialized by projection, survives velocity effects,
         // and returns in the same completed copy as the numerical velocities.
         let words = particles
@@ -547,10 +595,13 @@ impl CudaSolver {
             .checked_mul(3)
             .and_then(|n| n.checked_add(if particles.is_empty() { 0 } else { 4 }))
             .ok_or(CudaError::Capacity)?;
-        self.context
-            .inner
-            .download_into(3, words, &mut self.host_velocities)?;
-        let velocities = &self.host_velocities;
+        let final_state = self.context.inner.final_vectors(
+            particles.len(),
+            words,
+            &mut self.host_positions,
+            &mut self.host_velocities,
+        )?;
+        let velocities = final_state.velocities;
         let planes_checked = if particles.is_empty() {
             true
         } else {
@@ -573,7 +624,7 @@ impl CudaSolver {
         self.host_particles.extend(
             particles
                 .iter()
-                .zip(&self.host_positions)
+                .zip(final_state.positions)
                 .zip(velocities)
                 .map(|((old, &p), v)| Particle {
                     identity: old.identity,
@@ -714,3 +765,7 @@ mod tiled_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/cuda/compact_grid_tests.rs"]
 mod compact_grid_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/cuda/layout_tests.rs"]
+mod layout_tests;

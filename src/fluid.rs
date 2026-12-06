@@ -217,6 +217,19 @@ pub struct PbfParameters {
     relaxation: f32,
     artificial_pressure: ArtificialPressure,
     correction_scale: f32,
+    multiplier_accumulation: MultiplierAccumulation,
+}
+
+/// Binary32 reduction order for the multiplier's squared-gradient denominator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MultiplierAccumulation {
+    /// Insert the owner at its ascending particle-identity position.
+    #[default]
+    Ordered,
+    /// Sum neighbour norms in identity order, then add the owner norm.
+    /// This versioned policy permits a fused CUDA traversal and changes rounding.
+    NeighboursThenOwnerV1,
 }
 
 impl PbfParameters {
@@ -251,6 +264,7 @@ impl PbfParameters {
             relaxation,
             artificial_pressure,
             correction_scale: 1.0,
+            multiplier_accumulation: MultiplierAccumulation::Ordered,
         })
     }
 
@@ -268,6 +282,13 @@ impl PbfParameters {
         validation::positive_scalar("correction scale", scale)?;
         self.correction_scale = scale;
         Ok(self)
+    }
+
+    /// Selects the explicitly recorded multiplier reduction order.
+    #[must_use]
+    pub const fn with_multiplier_accumulation(mut self, policy: MultiplierAccumulation) -> Self {
+        self.multiplier_accumulation = policy;
+        self
     }
 
     /// Returns the mass-divided rest density in inverse cubic metres
@@ -440,13 +461,32 @@ pub fn relaxed_multiplier(
     directions: &SubstitutedDirections,
     relaxation: f32,
 ) -> Result<f32, NumericalError> {
+    relaxed_multiplier_with_policy(
+        constraint,
+        directions,
+        relaxation,
+        MultiplierAccumulation::Ordered,
+    )
+}
+
+/// Calculates a multiplier using an explicit reduction order.
+///
+/// # Errors
+/// Returns the same finite-input/result errors as [`relaxed_multiplier`].
+pub fn relaxed_multiplier_with_policy(
+    constraint: f32,
+    directions: &SubstitutedDirections,
+    relaxation: f32,
+    policy: MultiplierAccumulation,
+) -> Result<f32, NumericalError> {
     validation::finite_scalar("density constraint", constraint)?;
     validation::positive_scalar("relaxation", relaxation)?;
 
     let mut direction_sum = 0.0_f32;
     let mut owner_added = false;
     for &(neighbour, direction) in &directions.neighbour_directions {
-        if !owner_added && directions.owner < neighbour {
+        if policy == MultiplierAccumulation::Ordered && !owner_added && directions.owner < neighbour
+        {
             direction_sum = add_squared_direction(direction_sum, directions.owner_direction)?;
             owner_added = true;
         }
@@ -592,7 +632,12 @@ fn particle_multiplier(
         parameters.support_radius,
         parameters.normalised_rest_density,
     )?;
-    let multiplier = relaxed_multiplier(constraint, &directions, parameters.relaxation)?;
+    let multiplier = relaxed_multiplier_with_policy(
+        constraint,
+        &directions,
+        parameters.relaxation,
+        parameters.multiplier_accumulation,
+    )?;
 
     Ok((density, constraint, multiplier))
 }
@@ -768,3 +813,7 @@ fn displacement_and_distance(
     let distance = displacement.checked_length("particle displacement")?;
     Ok((displacement, distance))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/fluid/accumulation_tests.rs"]
+mod accumulation_tests;

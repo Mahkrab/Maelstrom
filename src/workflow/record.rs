@@ -353,6 +353,15 @@ impl RecordedInput {
             );
         }
         registry.remove("correction_scale");
+        if self.configuration.numerical.multiplier_accumulation
+            != crate::config::MultiplierAccumulation::Ordered
+            || self
+                .configuration
+                .provenance
+                .contains_key("multiplier_accumulation")
+        {
+            registry.insert("multiplier_accumulation", FieldSource::BuiltInDefault);
+        }
         if self.configuration.numerical.pbf_formulation == crate::config::PbfFormulation::Paper2013
             || self
                 .configuration

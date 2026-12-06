@@ -104,6 +104,21 @@ extern "C" __global__ void prefix_counts(SolverBuffers b, SolverSettings s, unsi
     if (b.diagnostic[0]!=ULLONG_MAX || (s.grid_cells && b.diagnostic[2]!=ULLONG_MAX)) return;
     const auto lane=threadIdx.x;
     __shared__ std::uint64_t scan[256];
+    if (operation==36) {
+        // Gather ragged lengths in parallel before scanning spatial tile sizes.
+        // A single block walking 32 scattered identity rows per tile serially
+        // would erase the locality benefit of the subsequent numerical passes.
+        const auto slot=static_cast<std::uint64_t>(blockIdx.x)*blockDim.x+lane;
+        std::uint64_t largest=0;
+        if (slot<s.count) {
+            const auto owner=b.order[slot];
+            largest=b.offsets[owner+1]-b.offsets[owner];
+        }
+        for (unsigned int offset=16;offset;offset/=2)
+            largest=max(largest,__shfl_down_sync(0xffffffffU,largest,offset));
+        if (lane%32==0 && slot<s.count) tile_offsets(b,s)[slot/32]=largest*32;
+        return;
+    }
     if (operation==25) {
         // CSR offsets are complete and checked. Pad each group of 32 rows to
         // its longest row, then scan tile sizes using contiguous lane-owned
@@ -117,11 +132,16 @@ extern "C" __global__ void prefix_counts(SolverBuffers b, SolverSettings s, unsi
         const auto first=lane*chunk, last=min(first+chunk,tiles);
         std::uint64_t sum=0;
         for (auto tile=first;tile<last;++tile) {
-            std::uint64_t largest=0;
-            for (auto i=tile*32;i<min((tile+1)*32,static_cast<std::uint64_t>(s.count));++i)
-                largest=max(largest,b.offsets[i+1]-b.offsets[i]);
-            offsets[tile]=largest*32;
-            sum+=largest*32;
+            std::uint64_t length=0;
+            if (s.spatial_order) length=offsets[tile];
+            else {
+                std::uint64_t largest=0;
+                for (auto i=tile*32;i<min((tile+1)*32,static_cast<std::uint64_t>(s.count));++i)
+                    largest=max(largest,b.offsets[i+1]-b.offsets[i]);
+                length=largest*32;
+                offsets[tile]=length;
+            }
+            sum+=length;
         }
         scan[lane]=sum;
         inclusive_block_prefix(scan);

@@ -19,6 +19,47 @@ fn defaults_document() -> ConfigurationDocument {
     .expect("checked-in default configuration must load")
 }
 
+#[test]
+fn multiplier_policy_is_versioned_recorded_and_preserves_legacy_identity() {
+    use maelstrom::config::{MultiplierAccumulation, parse_configuration_overlay};
+    let original = resolve_effective_configuration(None, None, None).unwrap();
+    let ordered =
+        parse_configuration_overlay("[numerical]\nmultiplier_accumulation=\"ordered\"").unwrap();
+    let ordered = resolve_effective_configuration(None, None, Some(&ordered)).unwrap();
+    assert_eq!(original.comparison_key(), ordered.comparison_key());
+    assert_eq!(original.canonical_toml(), ordered.canonical_toml());
+    assert!(
+        !serde_json::to_string(&original.numerical)
+            .unwrap()
+            .contains("multiplier_accumulation")
+    );
+    let policy = parse_configuration_overlay(
+        "[numerical]\nmultiplier_accumulation=\"neighbours_then_owner_v1\"",
+    )
+    .unwrap();
+    let changed = resolve_effective_configuration(None, None, Some(&policy)).unwrap();
+    assert_ne!(original.comparison_key(), changed.comparison_key());
+    assert!(
+        changed
+            .canonical_toml()
+            .contains("multiplier_accumulation = \"neighbours_then_owner_v1\"")
+    );
+    assert_eq!(
+        changed.sources["multiplier_accumulation"],
+        FieldSource::CommandLine
+    );
+    let recorded = serde_json::to_string(&changed.numerical).unwrap();
+    let restored: maelstrom::config::NumericalModel = serde_json::from_str(&recorded).unwrap();
+    assert_eq!(restored, changed.numerical);
+    assert_eq!(
+        restored.multiplier_accumulation,
+        MultiplierAccumulation::NeighboursThenOwnerV1
+    );
+    assert!(
+        parse_configuration_overlay("[numerical]\nmultiplier_accumulation=\"future\"").is_err()
+    );
+}
+
 fn overlay(numerical: NumericalOverrides) -> ConfigurationOverlay {
     ConfigurationOverlay {
         numerical,

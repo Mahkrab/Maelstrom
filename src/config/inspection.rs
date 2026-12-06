@@ -19,6 +19,14 @@ impl ResolvedConfiguration {
         push_string(&mut output, "description", &self.description);
         output.push_str("\n[numerical]\n");
         let numerical = &self.numerical;
+        if numerical.multiplier_accumulation == super::MultiplierAccumulation::NeighboursThenOwnerV1
+        {
+            push_string(
+                &mut output,
+                "multiplier_accumulation",
+                "neighbours_then_owner_v1",
+            );
+        }
         if numerical.pbf_formulation == super::PbfFormulation::Paper2013 {
             push_string(&mut output, "pbf_formulation", "paper2013");
         }
@@ -208,6 +216,9 @@ impl ResolvedConfiguration {
         );
         if n.pbf_formulation == super::PbfFormulation::Paper2013 {
             key.push_str("|pbf-formulation:paper2013");
+        }
+        if n.multiplier_accumulation == super::MultiplierAccumulation::NeighboursThenOwnerV1 {
+            key.push_str("|multiplier-accumulation:neighbours-then-owner-v1");
         }
         if n.correction_scale != 1.0 {
             key.push_str(&format!(

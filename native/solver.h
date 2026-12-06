@@ -35,7 +35,11 @@ struct SolverSettings {
     std::int64_t grid_min[3];
     std::uint32_t grid_dims[3], grid_cells;
     std::uint64_t tile_base; // u64 words from slot 10; zero uses legacy layout
-
+    // 0: identity layout; 1: spatial rows with identity vectors; 2: spatial
+    // rows and working positions. Accepted vectors always retain identity order.
+    std::uint32_t spatial_order;
+    // 0: historical ordered norms; 1: neighbour norms then owner (v1).
+    std::uint32_t multiplier_accumulation;
 };
 struct SolverBuffers {
     Vector *old_position, *old_velocity, *position, *velocity;
@@ -45,13 +49,16 @@ struct SolverBuffers {
     Cell *cells;
     std::uint32_t *neighbours, *errors;
     std::uint64_t *offsets;
+    Vector *reorder;
+    std::uint32_t *order; // slot -> identity, identity -> slot, self insertion slots
     unsigned long long *diagnostic;
     // Zero for a single pass; otherwise each pass owns one ordered result slot.
     std::uint32_t first_operation;
 };
 static_assert(sizeof(Vector) == 12 && sizeof(DevicePlane) == 16 && sizeof(Cell) == 32);
 static_assert(sizeof(PendingJacobi) == 16);
-static_assert(sizeof(SolverSettings) == 152 && offsetof(SolverSettings, width) == 64 &&
-              offsetof(SolverSettings, grid_min) == 104 && offsetof(SolverSettings, tile_base) == 144);
-static_assert(sizeof(SolverBuffers) == 128 && offsetof(SolverBuffers,diagnostic) == 112 &&
-              offsetof(SolverBuffers,first_operation) == 120);
+static_assert(sizeof(SolverSettings) == 160 && offsetof(SolverSettings, width) == 64 &&
+              offsetof(SolverSettings, grid_min) == 104 && offsetof(SolverSettings, tile_base) == 144 &&
+              offsetof(SolverSettings, multiplier_accumulation) == 156);
+static_assert(sizeof(SolverBuffers) == 144 && offsetof(SolverBuffers,diagnostic) == 128 &&
+              offsetof(SolverBuffers,first_operation) == 136);

@@ -28,6 +28,7 @@
     X(cuMemAlloc, "cuMemAlloc_v2") X(cuMemFree, "cuMemFree_v2") \
     X(cuMemAllocHost, "cuMemAllocHost_v2") X(cuMemHostGetDevicePointer, "cuMemHostGetDevicePointer_v2") \
     X(cuMemcpyHtoD, "cuMemcpyHtoD_v2") X(cuMemcpyDtoH, "cuMemcpyDtoH_v2") \
+    X(cuMemcpyDtoHAsync, "cuMemcpyDtoHAsync_v2") \
     X(cuMemsetD8Async, "cuMemsetD8Async") \
     X(cuLaunchKernel, "cuLaunchKernel")
 
@@ -65,10 +66,15 @@ struct Resource {
     CUfunction compact_grid = nullptr;
     CUdeviceptr diagnostic = 0;
     void *host_diagnostic = nullptr;
+    void *final_staging = nullptr;
+    std::size_t final_capacity = 0;
+    bool final_pinning_unavailable = false;
     bool diagnostic_clear = false;
     bool attempt_open = false;
-    CUdeviceptr slots[14]{};
-    std::size_t capacities[14]{};
+    CUdeviceptr slots[16]{};
+    std::size_t capacities[16]{};
+    bool spatial_ready = false;
+    bool spatial_active = false;
     CUdeviceptr buffer = 0;
     bool poisoned = false;
     bool pending = false;
@@ -245,7 +251,7 @@ extern "C" Status maelstrom_cuda_storage(void *handle, unsigned int slot,
                                           void *host, std::size_t bytes, unsigned int action, std::size_t offset=0) {
     auto &r=*static_cast<Resource *>(handle);
     if (r.poisoned) return {-3,14};
-    if (slot>=14 || action>2 || bytes>static_cast<std::size_t>(PTRDIFF_MAX) ||
+    if (slot>=16 || action>2 || bytes>static_cast<std::size_t>(PTRDIFF_MAX) ||
         offset>static_cast<std::size_t>(PTRDIFF_MAX) || (!action && offset) ||
         (action && bytes && !host)) return {CUDA_ERROR_INVALID_VALUE,7};
     if (action && (offset>r.capacities[slot] || bytes>r.capacities[slot]-offset)) return {CUDA_ERROR_INVALID_VALUE,7};
@@ -271,6 +277,45 @@ extern "C" Status maelstrom_cuda_storage(void *handle, unsigned int slot,
     });
 }
 
+// Fixed-count simulations reuse one pinned allocation. Keep the pageable
+// path available if pinning is unavailable or the requested state outgrows
+// the initial reservation. Both reads complete before returning a borrow.
+extern "C" Status maelstrom_cuda_final_vectors(void *handle, std::size_t positions,
+                                              std::size_t velocities, const void **out) {
+    *out=nullptr;
+    auto &r=*static_cast<Resource *>(handle);
+    if (r.poisoned) return {-3,14};
+    if (!positions || !velocities || positions>r.capacities[2] || velocities>r.capacities[3]
+        || velocities>static_cast<std::size_t>(PTRDIFF_MAX)
+        || positions>static_cast<std::size_t>(PTRDIFF_MAX)-velocities)
+        return {CUDA_ERROR_INVALID_VALUE,7};
+    const auto bytes=positions+velocities;
+    if (r.final_pinning_unavailable || (r.final_staging && bytes>r.final_capacity))
+        return {0,0};
+    auto status=solver_call(r,Boundary::Observe,[&]() -> Status {
+        auto &driver=r.driver;
+        if (!r.final_staging) {
+            void *allocation=nullptr;
+            const auto code=driver.cuMemAllocHost_fn(&allocation,bytes);
+            if (code==CUDA_ERROR_OUT_OF_MEMORY || code==CUDA_ERROR_NOT_SUPPORTED) {
+                r.final_pinning_unavailable=true;
+                return {0,0};
+            }
+            if (code!=CUDA_SUCCESS) return {code,7};
+            r.final_staging=allocation;
+            r.final_capacity=bytes;
+        }
+        r.pending=true;
+        auto code=driver.cuMemcpyDtoHAsync_fn(r.final_staging,r.slots[2],positions,r.stream);
+        if (code==CUDA_SUCCESS)
+            code=driver.cuMemcpyDtoHAsync_fn(static_cast<char *>(r.final_staging)+positions,
+                                             r.slots[3],velocities,r.stream);
+        return {code,code==CUDA_SUCCESS ? 0 : 11};
+    });
+    if (!status.code) *out=r.final_staging;
+    return status;
+}
+
 enum class Observation { None, State, CountPrefix, Prefix };
 static Status solver(Resource &r, SolverSettings settings, unsigned int operation,
         unsigned int threads, std::uint64_t *diagnostic=nullptr, bool grouped=false,
@@ -280,6 +325,14 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
     const bool prefix=observation==Observation::CountPrefix || observation==Observation::Prefix;
     const bool tiled=settings.neighbour_layout==1;
     const bool grid_build=operation==26;
+    const bool reorder=operation==33 || operation==34;
+    if (settings.spatial_order==2 && !state &&
+        (operation<=1 || operation==11 || (operation>=14 && operation<=17) || operation==24))
+        return {CUDA_ERROR_INVALID_VALUE,7};
+    if (settings.spatial_order>2 || (reorder && (settings.spatial_order!=2 || state || prefix || grouped || !diagnostic)) ||
+        (operation==33 && r.spatial_active) || (operation==34 && !r.spatial_active) ||
+        (settings.spatial_order && !state && !grid_build && operation!=2 && operation!=13 && operation!=33 &&
+         (!r.spatial_ready || (settings.spatial_order==2)!=r.spatial_active))) return {CUDA_ERROR_INVALID_VALUE,7};
     std::uint64_t index_bytes=static_cast<std::uint64_t>(settings.padded)*64;
     if (settings.grid_cells) {
         if (operation==2 || operation==3 || operation==13) return {CUDA_ERROR_INVALID_VALUE,7};
@@ -298,10 +351,10 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
             !std::isfinite(settings.radius) || settings.radius<=0 || settings.width<settings.radius) return {CUDA_ERROR_INVALID_VALUE,7};
         index_bytes=(settings.tile_base+(static_cast<std::uint64_t>(settings.count)+31)/32+1)*8;
     } else if (grid_build || settings.tile_base) return {CUDA_ERROR_INVALID_VALUE,7};
-    if (settings.neighbour_layout>1 || (observation!=Observation::None && (!diagnostic || grouped)) ||
+    if (settings.multiplier_accumulation>1 || settings.neighbour_layout>1 || (observation!=Observation::None && (!diagnostic || grouped)) ||
         (state && operation>1) || (prefix && operation!=4) ||
         (grouped && (!diagnostic || (operation!=5 && operation!=9))) ||
-        (operation>17 && operation!=24 && !grid_build) || ((operation==2 || (operation==4 && observation!=Observation::Prefix) || operation==12) && (!std::isfinite(settings.width) || settings.width<=0)) ||
+        (operation>17 && operation!=24 && !grid_build && !reorder) || ((operation==2 || (operation==4 && observation!=Observation::Prefix) || operation==12) && (!std::isfinite(settings.width) || settings.width<=0)) ||
         (threads!=32 && threads!=64 && threads!=128 && threads!=256) ||
         settings.padded==0 || (settings.padded&(settings.padded-1)) ||
         settings.count>settings.padded || settings.entries>static_cast<std::uint64_t>(PTRDIFF_MAX)/4 ||
@@ -310,15 +363,15 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
         return {CUDA_ERROR_INVALID_VALUE,7};
     std::uint64_t n=settings.count;
     const auto velocity_bytes=n ? n*12+velocity_observation_bytes : 0;
-    std::uint64_t required[14]={n*12,velocity_bytes,n*12,velocity_bytes,n*4,n*4,n*4,n ? std::max<std::uint64_t>(n*12,32) : (prefix ? 32 : 0),n*(grouped && operation==5 ? sizeof(PendingJacobi) : sizeof(Vector)),
+    std::uint64_t required[16]={n*12,velocity_bytes,n*12,velocity_bytes,n*4,n*4,n*4,n ? std::max<std::uint64_t>(n*12,32) : (prefix ? 32 : 0),n*(grouped && operation==5 ? sizeof(PendingJacobi) : sizeof(Vector)),
         static_cast<std::uint64_t>(settings.planes)*16,static_cast<std::uint64_t>(settings.padded)*64,
-        settings.entries*4,n*4,(n+1)*8};
+        settings.entries*4,n*4,(n+1)*8,settings.spatial_order ? n*12 : 0,settings.spatial_order ? n*12 : 0};
     const bool lookup=operation==2 || operation==3 || operation==13 || grid_build ||
-        (operation==4 && observation!=Observation::Prefix) || operation==12;
+        (operation==4 && observation!=Observation::Prefix) || operation==12 || operation==33;
     const bool needs_tiles=tiled && !state && (n || prefix);
     const auto tile_base=settings.tile_base ? settings.tile_base : static_cast<std::uint64_t>(settings.padded)*4;
     required[10]=lookup && n ? index_bytes : needs_tiles ? (tile_base+(n+31)/32+1)*8 : 0;
-    for (unsigned int slot=0;slot<14;++slot) if (required[slot]>r.capacities[slot]) return {CUDA_ERROR_INVALID_VALUE,7};
+    for (unsigned int slot=0;slot<16;++slot) if (required[slot]>r.capacities[slot]) return {CUDA_ERROR_INVALID_VALUE,7};
     if ((diagnostic || grid_build) && !r.diagnostic_clear) return {CUDA_ERROR_INVALID_VALUE,7};
     if (!settings.count && !prefix) {
         // Empty observations still complete an attempt's queued reset, so
@@ -337,7 +390,7 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
     // and one. Its completed failure gates both discovery stages without
     // racing their own particle-priority reductions.
     const unsigned int record_count=prefix && settings.grid_cells ? 3 :
-        prefix || (state && operation==0) ? 2 : passes;
+        prefix || (state && operation==0) || (operation==12 && settings.spatial_order) ? 2 : passes;
     std::uint64_t records[4]={UINT64_MAX,UINT64_MAX,UINT64_MAX,UINT64_MAX};
     if (diagnostic) r.diagnostic_clear=false;
     const auto status=solver_call(r,diagnostic ? Boundary::Observe : Boundary::Submit,[&]() -> Status {
@@ -387,6 +440,15 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
                     count=static_cast<std::uint64_t>(settings.count)*32;
                     status=launch();
                     if (status.code) return status;
+                    if (settings.spatial_order) {
+                        // Sorting used stable identities. Convert that ordered
+                        // sequence once so repeated numerical passes read slots
+                        // directly without another dependent inverse-map load.
+                        kernel_operation=37;
+                        count=settings.count;
+                        status=launch();
+                        if (status.code) return status;
+                    }
                 }
             }
             if (prefix) {
@@ -395,6 +457,13 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
                 settings.span=static_cast<unsigned int>((static_cast<std::uint64_t>(settings.count)+threads)/threads);
                 for (kernel_operation=21;kernel_operation<=(tiled ? 25U : 23U);++kernel_operation) {
                     if (kernel_operation==24) continue;
+                    if (kernel_operation==25 && settings.spatial_order) {
+                        kernel_operation=36;
+                        count=settings.count;
+                        const auto status=launch();
+                        if (status.code) return status;
+                        kernel_operation=25;
+                    }
                     count=(kernel_operation==22 || kernel_operation==25) ? threads : static_cast<std::uint64_t>(settings.count)+1;
                     const auto status=launch();
                     if (status.code) return status;
@@ -433,6 +502,14 @@ static Status solver(Resource &r, SolverSettings settings, unsigned int operatio
             r.diagnostic_clear=*diagnostic==UINT64_MAX;
         }
     }
+    if (!status.code && reorder && settings.count) {
+        // The launch captured its source/destination pointers. Completion has
+        // succeeded before either allocation changes its working role.
+        std::swap(r.slots[2],r.slots[14]);
+        std::swap(r.capacities[2],r.capacities[14]);
+        r.spatial_ready=true;
+        r.spatial_active=operation==33;
+    }
     return status;
 }
 
@@ -440,6 +517,11 @@ extern "C" Status maelstrom_cuda_begin_attempt(void *handle) {
     auto &r=*static_cast<Resource *>(handle);
     if (r.poisoned) return {-3,14};
     r.attempt_open=false;
+    // A retry predicts every working position from the untouched accepted
+    // buffers before rebuilding either permutation. No failed working layout
+    // can affect the next attempt's inputs.
+    r.spatial_ready=false;
+    r.spatial_active=false;
     if (r.diagnostic_clear) { r.attempt_open=true; return {0,0}; }
     // Successful passes leave the sentinel untouched. Reset only for the first
     // attempt or after a numerical failure; never trust that flag after a driver
@@ -463,7 +545,7 @@ extern "C" Status maelstrom_cuda_begin_attempt(void *handle) {
 extern "C" Status maelstrom_cuda_accept(void *handle) {
     auto &r=*static_cast<Resource *>(handle);
     if (r.poisoned) return {-3,14};
-    if (!r.attempt_open || !r.diagnostic_clear || r.pending) return {CUDA_ERROR_INVALID_VALUE,7};
+    if (!r.attempt_open || !r.diagnostic_clear || r.pending || r.spatial_active) return {CUDA_ERROR_INVALID_VALUE,7};
     for (unsigned int slot : {0U,1U}) {
         std::swap(r.slots[slot],r.slots[slot+2]);
         std::swap(r.capacities[slot],r.capacities[slot+2]);
@@ -481,7 +563,7 @@ extern "C" Status maelstrom_cuda_checked_solver(void *handle, SolverSettings set
         unsigned int operation, unsigned int threads, std::uint64_t *diagnostic) {
     auto &r=*static_cast<Resource *>(handle);
     if (r.poisoned) return {-3,14};
-    if (!diagnostic || operation==2 || operation==3 || operation==13 || (operation>17 && operation!=24)) return {CUDA_ERROR_INVALID_VALUE,7};
+    if (!diagnostic || operation==2 || operation==3 || operation==13 || (operation>17 && operation!=24 && operation!=33 && operation!=34)) return {CUDA_ERROR_INVALID_VALUE,7};
     return solver(r,settings,operation,threads,diagnostic);
 }
 

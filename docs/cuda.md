@@ -72,10 +72,13 @@ An unsafe bounding diagonal retains distant-pair overflow checks rather than sil
 discarding them.
 
 Fixed prediction membership uses contiguous u32 neighbour indices and `N + 1` u64
-row offsets. Count and fill assign adjacent lanes to particles grouped by cell,
-without reordering particle state. Each lane writes its owner's identity-indexed
-row and error record. Atomic scatter order may vary; the retained row sort restores
-exact ascending identity order before any PBF reduction.
+row offsets. Count and fill assign adjacent lanes to particles grouped by cell.
+Automatic layout gathers working positions into the same spatial permutation for
+admitted compact grids with at least 32,000 particles. Small inputs and sparse
+fallback retain identity storage. Accepted device vectors always remain in identity
+order. Each discovery lane writes its owner's identity-indexed logical row and
+error record. Atomic scatter order may vary; the retained row sort restores exact
+ascending identity order before any PBF reduction.
 A counting pass determines exact row lengths, followed on the same stream by
 checked integer prefix kernels. Block scans, a scan of block totals and carry addition produce
 the exact exclusive row offsets. Counts are checked against the row bound before use; only the
@@ -83,13 +86,21 @@ final u64 total returns for checked host allocation of reusable storage before f
 stay on device. These kernels reuse correction scratch after the bounds summary is consumed. A stream-ordered integer sorting kernel
 then orders each row by identity. Rows of up to 256 entries use a complete warp;
 larger rows retain heapsort. Fill and sorting share one completion and diagnostic readback.
-Traversal visits those indices, inserting self once at its ordered position where
-required.
+For spatial working state, a subsequent pass translates the sorted members to
+physical slots without changing their sequence and records self's insertion index.
+Numerical lanes then consume physical slots directly; diagnostics map back to
+stable identities. Working positions return to identity order before velocity
+reconstruction, effects, host download and acceptance. Rejected attempts cannot
+permute accepted state; prediction resets working storage before a retry.
+Traversal inserts self once at its ordered position where required.
 Density and owner-gradient accumulation share a traversal and checked geometry. Each
 accumulator keeps its identity-ordered additions. Owner and prefix errors are deferred
 until the complete density/constraint and reciprocal checks have finished, preserving
-original diagnostic priority. The higher-identity squared-gradient suffix remains a
-separate traversal; no geometry survives a change of position snapshot. Storage follows actual membership rather than an all-pairs matrix; dense
+original diagnostic priority. Under the default `ordered` policy, the higher-identity
+squared-gradient suffix remains a separate traversal. The opt-in, recorded
+[`neighbours_then_owner_v1` policy](multiplier-accumulation.md) instead accumulates all
+neighbour norms in the first pass and adds the owner last, changing rounding.
+No geometry survives a change of position snapshot. Storage follows actual membership rather than an all-pairs matrix; dense
 input can still require quadratic space and is never silently capped or truncated.
 
 In the grouped Jacobi path, that traversal also performs active-distance validation.
@@ -213,7 +224,7 @@ fixed neighbour rows and strict final-distance support; no extra discovery or de
 introduced. Strengths and numerical revisions are part of recorded physical inputs.
 
 For inputs of at least 32,000 particles, neighbour rows are interleaved in tiles of
-32 identities. Each tile reserves its longest row for every lane; readers still
+32 owners in the selected layout. Each tile reserves its longest row for every lane; readers still
 visit exactly the original identity-sorted members, excluding padding. Compact
 CSR offsets retain logical row lengths, while a checked integer prefix supplies
 the physical allocation size. Tile offsets occupy an aligned trailer of the
@@ -221,6 +232,16 @@ compact grid allocation, or the finished merge scratch half on the fallback path
 fallback with a stride of 32. Small inputs retain compact rows because their
 measured timestep saving did not repay tiled construction. This storage choice
 changes neither prediction membership nor the arithmetic/cancellation sequence.
+
+`MAELSTROM_CUDA_PARTICLE_LAYOUT=identity` selects the original storage path;
+`spatial` forces spatial storage, including small inputs and sorted fallback, for
+qualification. An unset value or `auto` uses the size/grid policy above. Selection
+is read once per solver; automatic admission is evaluated per step. It is an
+implementation choice and changes no recorded physical configuration. Spatial
+scratch grows lazily after admission: 12N bytes of position storage and 12N bytes
+for the permutation, inverse and self-insertion indices, in addition to any
+change in tiled-row padding. Existing allocation failure and context-poisoning
+rules apply. The [layout guide](spatial-layout.md) explains ownership and tests.
 
 The exhaustive power check is a standalone CUDA test, separate from the Driver API
 solver and its production dependencies. It uses the toolkit's Runtime API only for

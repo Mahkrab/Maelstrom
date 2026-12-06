@@ -17,6 +17,8 @@ use super::{CURRENT_INPUT_SCHEMA_VERSION, ConfigError};
 pub struct NumericalOverrides {
     /// Published full corrections or the historical empirical mass/refinement convention.
     pub pbf_formulation: Option<super::PbfFormulation>,
+    /// Versioned binary32 multiplier norm-reduction order.
+    pub multiplier_accumulation: Option<super::MultiplierAccumulation>,
     /// Scalar representation for all numerical inputs and derived values.
     pub scalar_precision: Option<String>,
     /// Coordinate and unit convention for configuration and scenes.

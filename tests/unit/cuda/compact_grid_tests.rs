@@ -405,6 +405,44 @@ fn hardware_grid_fill_errors_keep_lowest_identity_across_blocks() {
 
 #[test]
 #[ignore = "requires an explicitly selected CUDA hardware test run"]
+fn hardware_compact_fill_reports_distance_overflow_for_empty_rows() {
+    let config = crate::config::resolve_effective_configuration(None, None, None).unwrap();
+    let particles = [-1.0, 1.0].map(|x| Particle {
+        identity: u64::from(x > 0.0),
+        position_m: Vec3::new(x, 0.0, 0.0),
+        velocity_m_s: Vec3::ZERO,
+    });
+    let mut gpu = CudaSolver::new(0, 128).unwrap();
+    for (magnitude, quantity) in [(2.0_f32.powi(63), 2), (f32::MAX, 1)] {
+        let mut s = settings(&config, particles.len(), 0).unwrap();
+        s.radius = 1.0;
+        s.width = 2.0_f64.powi(129);
+        configure_grid(&mut s, particles[0].position_m, particles[1].position_m);
+        assert_eq!(s.grid_dims, [2, 1, 1]);
+        gpu.prepare(s, &particles, &[]).unwrap();
+        gpu.context
+            .inner
+            .upload(2, &particles.map(|p| array(p.position_m)))
+            .unwrap();
+        gpu.discover_with_width(&mut s).unwrap();
+        assert_eq!(s.entries, 0);
+
+        // The two centres stay in the original cells but the displacement or
+        // its squared norm now overflows. Fill must still check its empty rows.
+        gpu.context
+            .inner
+            .upload(2, &[[-magnitude, 0.0, 0.0], [magnitude, 0.0, 0.0]])
+            .unwrap();
+        assert_eq!(
+            gpu.context.inner.checked_launch(s, 12, 128).unwrap(),
+            quantity
+        );
+        gpu.context.inner.begin_attempt().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires an explicitly selected CUDA hardware test run"]
 fn hardware_grid_reservation_amortises_small_bounds_growth_within_cap() {
     let config = crate::config::resolve_effective_configuration(None, None, None).unwrap();
     let mut gpu = CudaSolver::new(0, 128).unwrap();

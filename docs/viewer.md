@@ -139,7 +139,7 @@ presentation cadence, not solver throughput.
 
 For a live frame trace, set `MAELSTROM_VIEW_PROFILE` to a new CSV file before
 launching `view`. It records successful surface presentations, accepted step indices,
-simulated time, cumulative worker solver/snapshot-copy time and CPU graphics stages.
+simulated time, cumulative worker solver/snapshot acquisition time and CPU graphics stages.
 The viewer retains up to one million frame rows in memory and writes them after
 cooperative shutdown. Use a bounded run for profiling; creating an existing output
 file fails without overwriting it. GPU execution and physical display scan-out are
@@ -148,7 +148,7 @@ not measured by these CPU clocks. The parent repository's
 simulation advancement separate and collects whole-device GPU telemetry.
 
 For sustained-capacity measurements, `MAELSTROM_ACCEPTANCE_PROFILE` names a new CSV
-file recording every successful timestep's completion, before the observation copy.
+file recording every successful timestep's completion, before observation publication.
 Its monotonic clock starts after construction; it includes pauses and time between
 steps. Use a fresh, unpaused, bounded run. The worker buffers at most one million
 rows, including step zero, and writes them during teardown. An unavailable output

@@ -112,19 +112,24 @@ impl ActiveRun {
                 let accepted_at = self.acceptance_trace.as_ref().map(|_| Instant::now());
                 let solver_s = start.elapsed().as_secs_f64();
                 let copy_start = Instant::now();
-                let snapshot = Arc::new(solver.snapshot().clone());
+                let snapshot = solver.shared_snapshot();
                 let snapshot_s = copy_start.elapsed().as_secs_f64();
                 if outcome.completed_steps == self.target {
                     self.status = RunStatus::Completed;
                 }
-                self.shared.update(|o| {
+                let previous = self.shared.update(|o| {
                     o.status = self.status;
-                    o.snapshot = Some(snapshot);
                     o.last_cfl = Some(outcome.cfl);
                     o.warning_count += u64::from(outcome.cfl.warning);
                     o.timings.solver_s += solver_s;
                     o.timings.snapshot_s += snapshot_s;
+                    o.snapshot.replace(snapshot)
                 });
+                // Reclaim the released particle storage outside the lock when
+                // no renderer or retained observation still refers to it.
+                if let Some(previous) = previous {
+                    solver.recycle_snapshot(previous);
+                }
                 if let Some((trace, at)) = self.acceptance_trace.as_mut().zip(accepted_at) {
                     trace.record(outcome.completed_steps, at);
                 }
@@ -204,7 +209,7 @@ fn construct(spec: RunSpec, shared: Arc<SharedRun>, stopping: &AtomicBool) -> Ac
                 fixed_timestep_s: solver.configuration().numerical.fixed_timestep_s,
                 requested_steps: spec.steps,
             });
-            let snapshot = Arc::new(solver.snapshot().clone());
+            let snapshot = solver.shared_snapshot();
             active.shared.update(|o| {
                 o.info = Some(info);
                 o.snapshot = Some(snapshot);

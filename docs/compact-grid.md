@@ -16,10 +16,13 @@ upper scan. Shared-memory size is fixed, all lanes participate in barriers, and
 all sums are exact u32 integers bounded by particle count (currently at most 2^31).
 
 `SolverSettings` extends the private by-value Rust/C++ ABI with signed grid minima,
-u32 dimensions and cell count, and a u64 tile-offset base. Its checked size is 152
-bytes. `SolverBuffers`, the FFI entry points in `native.rs`/`probe.h`, and the fourteen
-persistent storage slots are unchanged. The compact entry point takes the same
-three kernel arguments as the other solver entry points.
+u32 dimensions and cell count, and a u64 tile-offset base. The spatial-layout
+policy follows that trailer base; the checked settings size is 160 bytes.
+`SolverBuffers` also includes the layout scratch pointers. The FFI entry points
+in `native.rs`/`probe.h` are unchanged. The compact entry point takes the same
+three kernel arguments as the other solver entry points. Sixteen persistent
+slots include lazily allocated layout scratch; the grid's existing arrays and
+fourteen original slot meanings are unchanged.
 
 The cell buffer, slot 10, contains these u32 arrays in order, where M is admitted
 cell count and N is particle count:

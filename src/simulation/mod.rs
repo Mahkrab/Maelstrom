@@ -11,7 +11,7 @@ pub use error::{RunFailure, StepError};
 pub use state::Snapshot;
 pub use timing::{StageTimes, StepMeasurement};
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 use timing::{Stage, StageClock};
 
 use crate::{
@@ -50,7 +50,7 @@ pub struct Simulation {
     configuration: ResolvedConfiguration,
     parameters: PbfParameters,
     planes: Vec<Plane>,
-    accepted: Snapshot,
+    accepted: Arc<Snapshot>,
 }
 
 /// Historical solver name. Existing constructors still select serial execution.
@@ -173,10 +173,10 @@ impl Simulation {
             configuration: configuration.clone(),
             parameters: configuration.pbf_parameters()?,
             planes,
-            accepted: Snapshot {
+            accepted: Arc::new(Snapshot {
                 completed_steps: 0,
                 particles,
-            },
+            }),
         })
     }
 
@@ -185,6 +185,31 @@ impl Simulation {
     #[must_use]
     pub fn snapshot(&self) -> &Snapshot {
         &self.accepted
+    }
+
+    pub(crate) fn shared_snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(&self.accepted)
+    }
+
+    pub(crate) fn recycle_snapshot(&mut self, snapshot: Arc<Snapshot>) {
+        #[cfg(feature = "cuda")]
+        if let Some(cuda) = &mut self.cuda {
+            if let Ok(snapshot) = Arc::try_unwrap(snapshot) {
+                cuda.recycle_host_particles(snapshot.particles);
+            }
+            return;
+        }
+        drop(snapshot);
+    }
+
+    fn replace_accepted(current: &mut Arc<Snapshot>, next: Snapshot) -> Option<Snapshot> {
+        if let Some(slot) = Arc::get_mut(current) {
+            Some(std::mem::replace(slot, next))
+        } else {
+            // A published snapshot stays immutable while a reader holds it.
+            *current = Arc::new(next);
+            None
+        }
     }
 
     /// Borrows the validated configuration used by every step.
@@ -302,14 +327,16 @@ impl Simulation {
             }
             check_cancellation(cancelled)?;
             cuda.accept()?;
-            let previous = std::mem::replace(
+            let previous = Self::replace_accepted(
                 &mut self.accepted,
                 Snapshot {
                     completed_steps,
                     particles,
                 },
             );
-            cuda.recycle_host_particles(previous.particles);
+            if let Some(previous) = previous {
+                cuda.recycle_host_particles(previous.particles);
+            }
             clock.mark(Stage::Acceptance);
             return Ok(StepOutcome {
                 completed_steps,
@@ -444,10 +471,13 @@ impl Simulation {
             }
         }
         check_cancellation(cancelled)?;
-        self.accepted = Snapshot {
-            completed_steps,
-            particles,
-        };
+        Self::replace_accepted(
+            &mut self.accepted,
+            Snapshot {
+                completed_steps,
+                particles,
+            },
+        );
         clock.mark(Stage::Acceptance);
         Ok(StepOutcome {
             completed_steps,
@@ -498,7 +528,7 @@ mod tests {
     fn exhausted_step_counter_cannot_wrap_or_accept_another_step() {
         let configuration = resolve_effective_configuration(None, None, None).unwrap();
         let mut solver = SerialSimulation::new(&configuration, vec![], vec![]).unwrap();
-        solver.accepted.completed_steps = u64::MAX - 1;
+        Arc::get_mut(&mut solver.accepted).unwrap().completed_steps = u64::MAX - 1;
         assert_eq!(solver.step().unwrap().completed_steps, u64::MAX);
         let before = solver.snapshot().clone();
         assert!(matches!(solver.step(), Err(StepError::StepCountOverflow)));
