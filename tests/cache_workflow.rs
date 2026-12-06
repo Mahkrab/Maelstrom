@@ -80,23 +80,36 @@ fn cached_timing_and_partial_options_are_validated_before_viewer_startup() {
             "frame-accurate",
         ],
         vec!["view", "builtin:falling-block-04", "--allow-partial"],
-        vec![
+    ] {
+        let output = t.command().args(args).output().unwrap();
+        #[cfg(feature = "viewer")]
+        let expected = (2, "--cache-playback and --allow-partial require --cache");
+        #[cfg(not(feature = "viewer"))]
+        let expected = (3, "viewing support is not installed");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(expected.0), "{stderr}");
+        assert!(stderr.contains(expected.1), "{stderr}");
+    }
+
+    let output = t
+        .command()
+        .args([
             "view",
             "--cache",
             "unused",
             "--cache-playback",
             "interpolated",
-        ],
-    ] {
-        let output = t.command().args(args).output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(!output.stderr.is_empty());
-    }
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!output.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("interpolated"));
 }
 
 #[test]
