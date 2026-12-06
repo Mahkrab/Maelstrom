@@ -1,14 +1,13 @@
-//! # Configuration inspection.
+//! Stable TOML inspection exposes effective values, derived values and provenance.
 
 use crate::math::Vec3;
 
 use super::{FieldSource, ResolvedConfiguration};
 
 impl ResolvedConfiguration {
-    /// Returns TOML data that shows values and their provedence.
+    /// Returns TOML data showing effective values, derived values and provenance.
     #[must_use]
     pub fn canonical_toml(&self) -> String {
-        // I hate this.
         let mut output = String::new();
         push_line(
             &mut output,

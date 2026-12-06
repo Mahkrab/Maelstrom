@@ -1,3 +1,6 @@
+//! Human-readable scene inspection is derived from the resolved input and does
+//! not construct a solver or alter particle order.
+
 use super::ResolvedScene;
 use std::fmt::Write;
 

@@ -1,3 +1,6 @@
+//! Resolved scenes own validated numerical inputs, particles and boundary planes.
+//! Resolution fixes particle identities and checks initial geometry before use.
+
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},

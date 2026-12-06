@@ -1,5 +1,5 @@
 //! Scene-local presentation selection is shared by inspection and drawing commands.
-//! An explicit replacement file is never merged with the scene's render document.
+//! An explicit file replaces the adjacent render document; CLI fields apply last.
 
 use super::{
     CliError,

@@ -7,6 +7,10 @@ compact GPU histogram/scan/scatter and a sparse-domain sorted fallback. This wor
 adds larger scan qualification and missing benchmark attribution; production code,
 physics, interfaces and CPU backends are unchanged.
 
+The source paths and line numbers below refer to the recorded revisions.
+See the [CUDA implementation guide](cuda.md#implementation-and-numerical-limits)
+for the current native layout.
+
 ## Actual implementation and original costs
 
 The historical host round trip is visible at

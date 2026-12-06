@@ -1,7 +1,7 @@
 //! # Resolved configurations
 //!
-//! Configuration layers are applied in precedence order to
-//! produce validated numerical values.
+//! Resolved values include validated binary32 inputs, derived parameters and
+//! field provenance. Solvers validate them again at their ownership boundary.
 
 use std::{collections::BTreeMap, fmt, io};
 
@@ -11,8 +11,6 @@ use super::{
     ConfigurationDocument, ConfigurationOverlay, NumericalOverrides,
     validation::{derive_values, validate_assertions, validate_model},
 };
-
-// i dont like strings
 
 /// Legacy input version, retained for historical numerical resolution.
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;

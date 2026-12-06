@@ -1,4 +1,6 @@
 //! Resolve source bytes once, retaining portable provenance alongside accepted inputs.
+//! Explicit configuration replaces adjacent or scene-referenced configuration;
+//! the scene overlay and command-line layer still apply after the selected base.
 
 use super::{
     CliError,

@@ -1,8 +1,8 @@
 //! # Versioned deterministic scenes
 //!
-//! A scene fixes the initial particles, static half-spaces and numerical
-//! configuration for one simulation input. This module parses and resolves
-//! that input deterministically *fancy*, leaving timestep execution to the simulator.
+//! A scene fixes initial particles, static half-spaces and numerical
+//! configuration. This module parses and validates that input before the
+//! simulator constructs a solver or advances a timestep.
 
 mod container;
 mod document;

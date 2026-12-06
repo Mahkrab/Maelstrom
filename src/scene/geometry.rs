@@ -1,4 +1,5 @@
-//! TODO Add top level comments here. Pretty please.
+//! Scene geometry becomes unit-normal half-spaces before solver construction.
+//! Feasibility and particle bounds are checked against those resolved planes.
 
 use crate::{boundary::Plane, math::Vec3};
 
@@ -56,6 +57,9 @@ pub(super) fn validate_bounds(particles: &[Particle], planes: &[Plane]) -> Resul
 }
 
 fn feasible_plane_point(planes: &[Plane]) -> bool {
+    // In three dimensions, a feasible point can be found at the origin, the
+    // minimum-norm point on one or two active planes, or a three-plane vertex.
+    // Solve candidates in f64, then check each against the original constraints.
     if point_satisfies_planes([0.0, 0.0, 0.0], planes) {
         return true;
     }

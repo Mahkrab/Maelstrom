@@ -11,14 +11,14 @@ use crate::config::{CURRENT_INPUT_SCHEMA_VERSION, ConfigError, ConfigurationOver
 pub enum ConfigurationSource {
     /// Start from the simulator's built-in numerical defaults.
     BuiltInDefaults,
-    /// Start from the configuration document nameth [`ConfigurationSelection::path`].
+    /// Start from the configuration document named by [`ConfigurationSelection::path`].
     File,
 }
 
-/// Connects a scene to a base configuration and its scene-specific .changes.
+/// Selects the base configuration and any scene-specific numerical overlay.
 ///
-/// A file selection needs a relative path. a scene overlay is applied after
-/// that base configuration and before any command-line override.
+/// A file selection needs a relative path. The scene overlay is applied after
+/// the base configuration and before command-line overrides.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationSelection {
@@ -36,7 +36,7 @@ pub struct ConfigurationSelection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LatticeEndpointRule {
-    /// The origin is included and, `origin + count * spacing` is excluded.
+    /// Includes the origin and excludes `origin + count * spacing`.
     CountedHalfOpen,
 }
 
@@ -44,7 +44,7 @@ pub enum LatticeEndpointRule {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LatticeOrder {
-    /// `x` is outermost, then `y` ad `z` varies fastest.
+    /// `x` varies slowest, then `y`; `z` varies fastest.
     XThenYThenZ,
 }
 
@@ -52,7 +52,6 @@ pub enum LatticeOrder {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RandomnessPolicy {
-    // Bit random eh
     /// No random generation is performed.
     None,
 }
@@ -72,17 +71,17 @@ pub struct ParticleDocument {
     pub velocity_m_s: [f32; 3],
 }
 
-/// HGow a scene obtains its initial particles without simulation work.
+/// How a scene obtains its initial particles without simulation work.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "construction", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParticleSource {
     /// Particles listed directly in document order.
     Explicit {
-        /// Particle definitions whichs identities must be ascending.
+        /// Particle definitions whose identities must be strictly ascending.
         #[serde(default, deserialize_with = "crate::storage::deserialize_vec")]
         items: Vec<ParticleDocument>,
     },
-    /// Particles generated from a regular lattice in the declared order. <sub>mmm lettuce</sub>
+    /// Particles generated from a regular lattice in the declared order.
     Lattice {
         /// First identity; omission starts at zero or follows the preceding group.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,7 +97,7 @@ pub enum ParticleSource {
         endpoint_rule: LatticeEndpointRule,
         /// Stable order used to generate identities and positions.
         order: LatticeOrder,
-        /// Velocity assigned to every generated particle in metres per second. TODO
+        /// Velocity assigned to every generated particle, in metres per second.
         initial_velocity_m_s: [f32; 3],
     },
     /// Named initial sources flattened in document order into one fluid model.

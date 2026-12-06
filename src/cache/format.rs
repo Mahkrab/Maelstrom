@@ -1,5 +1,6 @@
 //! Fixed little-endian arrays preserve binary32 bits and stable row identities.
-//! The canonical digest is inside the checked frame, binding it to the payload.
+//! Positions are metres; velocities are metres per second. The canonical digest
+//! is inside the checked frame, binding it to the payload.
 use super::*;
 use crate::{math::Vec3, scene::Particle, workflow::SnapshotRecord};
 

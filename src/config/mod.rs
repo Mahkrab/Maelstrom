@@ -3,12 +3,14 @@
 //! TOML documents are parsed into explicit layers before their numerical
 //! values are validated and resolved.
 //!
-//! Always follows the same order:
-//!  
+//! Schema 2 resolves in this order:
+//!
 //! - built-in default values
 //! - a configuration document
 //! - scene-owned values
-//! - then command-line-owned values.
+//! - command-line-owned values
+//!
+//! Schema 1 retains its historical per-layer refinement and derived-value checks.
 
 mod document;
 mod inspection;

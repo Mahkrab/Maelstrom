@@ -1,7 +1,6 @@
 //! # Configuration documents
 //!
-//! TOML configuration documents are parsed strictly before
-//! numerical resolution validation.
+//! TOML documents and overlays are parsed strictly before numerical resolution.
 
 use std::{fs, path::Path};
 
@@ -23,7 +22,7 @@ pub struct NumericalOverrides {
     pub scalar_precision: Option<String>,
     /// Coordinate and unit convention for configuration and scenes.
     pub coordinate_system: Option<String>,
-    /// Timestep-selection police.
+    /// Timestep-selection policy.
     pub timestep_policy: Option<String>,
     /// Density-kernel identifier.
     pub density_kernel: Option<String>,
@@ -33,7 +32,6 @@ pub struct NumericalOverrides {
     pub solver_update_policy: Option<String>,
     /// External acceleration vector in metres per second squared.
     ///
-    /// <sub>come back when LaTeX is avaliable in inline rustdoc? I know there is a workarund...</sub>
     pub external_acceleration_m_s2: Option<[f32; 3]>,
     /// Fixed timestep in seconds.
     pub fixed_timestep_s: Option<f32>,
@@ -60,7 +58,7 @@ pub struct NumericalOverrides {
     /// Dimensionless scale used to derive artificial-pressure strength.
     pub artificial_pressure_strength_scale: Option<f32>,
     /// Ratio of artificial-pressure reference separation to support radius.
-    pub artificial_pressure_reference_separation_ratio: Option<f32>, // long ahh name
+    pub artificial_pressure_reference_separation_ratio: Option<f32>,
     /// Exponent applied by the artificial-pressure correction.
     pub artificial_pressure_exponent: Option<f32>,
     /// Kernel-support comparison policy.
@@ -104,7 +102,7 @@ pub struct DerivedAssertions {
     pub artificial_pressure_reference_separation_m: Option<f32>,
 }
 
-/// A numerical overlay added by a scene or supplied by a later caler.
+/// A numerical overlay supplied by a scene or a later input layer.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationOverlay {
