@@ -17,10 +17,10 @@ use crate::{
         timing::{Stage, StageClock},
     },
 };
-pub(super) use layout::Settings;
-use layout::{configure_grid, max_index_bytes, settings, storage_sizes, tile_base};
 #[cfg(test)]
 use layout::MAX_GRID_CELLS;
+pub(super) use layout::Settings;
+use layout::{configure_grid, max_index_bytes, settings, storage_sizes, tile_base};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParticleLayout {
